@@ -37,9 +37,14 @@ def test_database_url_is_secret_and_postgres_only():
         Settings(_env_file=None, database_url="sqlite:///test.db")
 
 
-def test_database_is_lazy_and_has_no_domain_tables(monkeypatch):
+def test_database_is_lazy_and_models_are_registered(monkeypatch):
     monkeypatch.setattr("app.db.get_settings", lambda: Settings(_env_file=None, database_url=None))
     get_engine.cache_clear()
     with pytest.raises(RuntimeError, match="not configured"):
         get_engine()
-    assert not Base.metadata.tables
+    assert set(Base.metadata.tables) == {
+        "courses",
+        "projects",
+        "tasks",
+        "course_technical_contexts",
+    }

@@ -1,5 +1,6 @@
 # Domain migrations
 
-Intentionally no domain revisions in CF-001. `upgrade head` can initialize Alembic's
-version bookkeeping, but does not create CourseForge entities. Review the first
-domain migration and its downgrade in a later task before applying it.
+`20261213_0001_course_management.py` creates the first persistent CF-002 slice:
+courses, projects, tasks, and course technical contexts. Review migration operations
+before applying them to a database with data. Downgrade drops these tables and is
+intended only for disposable databases or a separately planned data migration.

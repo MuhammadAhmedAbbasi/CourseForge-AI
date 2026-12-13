@@ -1,3 +1,4 @@
+import app.models  # noqa: F401  # Register all domain tables before reading metadata.
 from alembic import context
 from app.core.config import get_settings
 from app.db import Base, get_engine

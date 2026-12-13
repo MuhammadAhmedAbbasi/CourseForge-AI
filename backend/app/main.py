@@ -8,11 +8,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app import __version__
+from app.api.courses import router as courses_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.db import check_database
+from app.schemas.api import ReadyResponse
+from app.services import DatabaseUnavailable, DomainError
 
 
 class HealthResponse(BaseModel):
@@ -23,7 +28,7 @@ class HealthResponse(BaseModel):
 
 
 class Capabilities(BaseModel):
-    persistence: bool = False
+    persistence: bool = True
     orchestration: bool = False
     execution: bool = False
 
@@ -96,11 +101,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
         # Never echo arbitrary exception details (which may include private input).
-        messages = {404: "Endpoint not found", 405: "Method not allowed"}
+        messages = {
+            404: "Endpoint not found",
+            405: "Method not allowed",
+            503: "Database is unavailable",
+        }
         response = error_response(
             request,
             exc.status_code,
-            f"http_{exc.status_code}",
+            "database_unavailable" if exc.status_code == 503 else f"http_{exc.status_code}",
             messages.get(exc.status_code, "Request could not be processed"),
         )
         if exc.headers:
@@ -111,12 +120,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def validation_error(request: Request, exc: RequestValidationError):
         return error_response(request, 422, "validation_error", "Request validation failed")
 
+    @app.exception_handler(DomainError)
+    async def domain_error(request: Request, exc: DomainError):
+        return error_response(request, exc.status_code, exc.code, exc.message)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(request: Request, exc: SQLAlchemyError):
+        logger.error("database_request_error", extra={"request_id": request.state.request_id})
+        return error_response(request, 503, "database_unavailable", "Database is unavailable")
+
     # Outermost application middleware keeps CORS headers on safe error responses too.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=["Accept", "Content-Type"],
         expose_headers=["X-Request-ID"],
     )
@@ -133,6 +151,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return SystemInfoResponse(environment=settings.environment)
 
     app.include_router(router)
+    app.include_router(courses_router)
+
+    @app.get("/api/v1/ready", response_model=ReadyResponse, tags=["system"])
+    def ready() -> ReadyResponse:
+        try:
+            check_database()
+        except (RuntimeError, SQLAlchemyError) as exc:
+            raise DatabaseUnavailable("Database is unavailable") from exc
+        return ReadyResponse(status="ready", database="ok")
+
     return app
 
 
