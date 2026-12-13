@@ -6,8 +6,9 @@
 
 **Base:** `78401f06bd45940eb1128519010e2ee8b79b00b3` (`origin/main`)
 
-**State:** CF-003-R1 implementation and verification complete; commit and push
-pending.
+**State:** CF-003-R1 implementation and verification complete; committed and pushed.
+
+**Commit:** `dacbe26` (`fix(CF-003): harden offline ingestion and curriculum review`)
 
 ## Implemented
 
@@ -73,5 +74,5 @@ pending.
 
 ## Handoff
 
-The requested feature branch is ready for the CF-003-R1 commit and push. Do not merge
+The requested feature branch is pushed and ready for independent review. Do not merge
 into `main` or begin CF-004 before independent review.
