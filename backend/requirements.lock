@@ -7,6 +7,7 @@ click==8.5.1
 fastapi==0.168.0
 h11==0.16.0
 idna==3.22
+lxml==6.0.0
 Mako==1.4.3
 MarkupSafe==3.0.4
 opentelemetry-api==1.46.1
@@ -15,6 +16,8 @@ psycopg-binary==3.3.10
 pydantic==2.14.4
 pydantic-core==2.50.5
 pydantic-settings==2.16.4
+python-docx==1.2.0
+pypdf==5.8.0
 python-dotenv==1.2.4
 SQLAlchemy==2.1.10
 starlette==1.10.0

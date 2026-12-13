@@ -81,14 +81,25 @@ class CourseCreate(APIModel):
                     and getattr(self, field) != self.teaching_hours_requirement
                 ):
                     raise ValueError("Legacy and independent teaching-hour qualifiers conflict")
+        total_qualifier = (
+            self.total_teaching_hours_requirement
+            if "total_teaching_hours_requirement" in self.model_fields_set
+            else self.teaching_hours_requirement or self.total_teaching_hours_requirement
+        )
+        practical_qualifier = (
+            self.practical_teaching_hours_requirement
+            if "practical_teaching_hours_requirement" in self.model_fields_set
+            else self.teaching_hours_requirement or self.practical_teaching_hours_requirement
+        )
         if (
             self.total_teaching_hours is not None
             and self.practical_teaching_hours is not None
-            and self.total_teaching_hours_requirement == TeachingHoursRequirement.EXACT
-            and self.practical_teaching_hours_requirement == TeachingHoursRequirement.EXACT
+            and total_qualifier == TeachingHoursRequirement.EXACT
+            and practical_qualifier
+            in {TeachingHoursRequirement.EXACT, TeachingHoursRequirement.MINIMUM}
             and self.practical_teaching_hours > self.total_teaching_hours
         ):
-            raise ValueError("Exact practical teaching hours cannot exceed exact total hours")
+            raise ValueError("Official practical hours cannot exceed an exact total-hours limit")
         return self
 
 
@@ -117,6 +128,7 @@ class CourseUpdate(APIModel):
                 "learning_objectives",
                 "total_teaching_hours_requirement",
                 "practical_teaching_hours_requirement",
+                "teaching_hours_requirement",
                 "status",
             },
         )
@@ -135,14 +147,19 @@ class CourseUpdate(APIModel):
         )
         total_qualifier = self.total_teaching_hours_requirement
         practical_qualifier = self.practical_teaching_hours_requirement
+        if "total_teaching_hours_requirement" not in fields and self.teaching_hours_requirement:
+            total_qualifier = self.teaching_hours_requirement
+        if "practical_teaching_hours_requirement" not in fields and self.teaching_hours_requirement:
+            practical_qualifier = self.teaching_hours_requirement
         if (
             total_hours is not None
             and practical_hours is not None
             and total_qualifier == TeachingHoursRequirement.EXACT
-            and practical_qualifier == TeachingHoursRequirement.EXACT
+            and practical_qualifier
+            in {TeachingHoursRequirement.EXACT, TeachingHoursRequirement.MINIMUM}
             and practical_hours > total_hours
         ):
-            raise ValueError("Exact practical teaching hours cannot exceed exact total hours")
+            raise ValueError("Official practical hours cannot exceed an exact total-hours limit")
         if not self.model_fields_set.intersection(
             {
                 "title_zh",

@@ -9,6 +9,8 @@ implementation and verification truth.
 CF-002-R1 adds mandatory offline-use, task-integrity, archival, migration, and
 independent hour-qualifier requirements. `docs/OFFLINE_ARCHITECTURE.md` is the
 authoritative enduring offline architecture constraint for all future work.
+CF-003 adds persistent deterministic source ingestion, local text extraction,
+human review, and atomic idempotent course confirmation. It does not add model calls.
 
 ## Acceptance checklist
 
@@ -104,8 +106,35 @@ Do not install Ollama, download models, implement Ollama integration/gateway,
 inference scheduling, RAG, course ingestion, artifact registry, generated-code
 execution, or model/container execution management.
 
+## CF-003 acceptance checklist
+
+1. Accept pasted text and TXT, Markdown, structured JSON, DOCX, and text-PDF locally;
+   bound source bytes, extracted characters, DOCX expansion, PDF page count, and JSON
+   shape. Scanned PDFs remain an OCR limitation; legacy DOC files are unsupported.
+2. Preserve exact source text, original uploaded bytes, SHA-256, safe filename, parser
+   version, source references, warnings, reviewed curriculum, status, and revisions.
+3. Parse project/task headings deterministically in source order. Preserve Chinese
+   punctuation and mixed Latin text, report ambiguity/duplicates/unknown content,
+   and never fabricate titles, hours, or dataset policy.
+4. Keep official total/practical hour requirements independent from separately
+   proposed allocations. Never distribute course hours automatically.
+5. Save ingestion drafts separately from course creation. Revision-guard edits;
+   confirmation creates course, projects, tasks, technical context, and ingestion
+   course link in one transaction and safely returns an existing course on retries.
+6. Use only local filesystem bytes and local PostgreSQL metadata. No network parsers,
+   OCR service, LLM inference, cloud fallback, or ordinary-user database seeding.
+7. Verify source parsing, file security, real PostgreSQL persistence/rollback,
+   migration upgrade/downgrade, demo fixture 7/22 ordering, API review journey, and
+   frontend test/build. Record offline network isolation and browser limitations.
+
+## CF-003 boundaries
+
+Do not implement Ollama integration/gateway, LLM parsing, LangGraph, agents, course
+repository imports, artifact registry, RAG, Word generation, dependency graphs,
+generated code execution, Docker task execution, or autonomous scheduling.
+
 ## Working plan
 
 Inspect ? implement contracts and architecture ? add persistence/API/UI ? verify on
 disposable PostgreSQL ? review documentation and outcomes. Future work is in
-docs/IMPLEMENTATION_PLAN.md. Stop after CF-002.
+docs/IMPLEMENTATION_PLAN.md. Stop after CF-003.

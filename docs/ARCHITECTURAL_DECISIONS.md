@@ -142,3 +142,18 @@ differ.
 responses; when independent values differ, its response value is `unspecified`.
 Downgrade to migration 0001 keeps the total qualifier and necessarily loses a
 distinct practical qualifier.
+
+## ADR-012: deterministic offline course ingestion drafts
+
+**Decision:** Extract supported source formats locally, store immutable source
+provenance and a versioned parsed curriculum draft, and require a revision-guarded
+human review before atomic relational course creation.
+
+**Rationale:** Course source material must remain local, parser uncertainty must be
+visible, and course creation must not be coupled to a parsing request or model service.
+
+**Consequence:** Migration 0003 adds the ingestion table; a dedicated local volume
+stores original upload bytes. DOCX expansion, PDF pages, request bytes, and extracted
+text are bounded. OCR, semantic LLM parsing, retention cleanup, and an artifact
+registry remain future work. Confirmation is idempotent and transactionally creates
+the relational curriculum and initial technical context.

@@ -154,6 +154,27 @@ def test_course_create_supports_independent_qualifiers_and_legacy_mapping():
     with pytest.raises(ValidationError):
         CourseCreate.model_validate(
             {
+                "title_zh": "legacy exact total with oversized practical minimum",
+                "total_teaching_hours": 64,
+                "practical_teaching_hours": 80,
+                "teaching_hours_requirement": "exact",
+            }
+        )
+    valid_minimum_total = CourseCreate.model_validate(
+        {
+            "title_zh": "minimum total with larger exact practical hours",
+            "total_teaching_hours": 64,
+            "practical_teaching_hours": 80,
+            "total_teaching_hours_requirement": "minimum",
+            "practical_teaching_hours_requirement": "exact",
+        }
+    )
+    assert valid_minimum_total.total_teaching_hours == 64
+    with pytest.raises(ValidationError):
+        CourseUpdate.model_validate({"expected_revision": 1, "teaching_hours_requirement": None})
+    with pytest.raises(ValidationError):
+        CourseCreate.model_validate(
+            {
                 "title_zh": "invalid",
                 "total_teaching_hours": 24,
                 "practical_teaching_hours": 32,

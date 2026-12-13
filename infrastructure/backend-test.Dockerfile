@@ -10,4 +10,5 @@ COPY backend/alembic.ini /workspace/backend/alembic.ini
 COPY backend/migrations /workspace/backend/migrations
 COPY pyproject.toml /workspace/pyproject.toml
 COPY tests /workspace/tests
+COPY tests/fixtures /workspace/tests/fixtures
 CMD ["python", "-m", "pytest", "-q"]

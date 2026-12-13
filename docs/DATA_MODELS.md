@@ -14,6 +14,24 @@ text is `title_en` and never replaces them.
 | `projects` | FK to course with cascade; unique `(course_id, position)` | Dual titles, description/objectives, position, nullable hours, lifecycle, revision, timestamps. |
 | `tasks` | FK to project with cascade; unique `(project_id, position)` | Dual titles, description, position, nullable hours, work/verification/approval statuses, revision, timestamps. Course ownership is derived through the project. |
 | `course_technical_contexts` | FK to course with cascade; unique course ID (one-to-one) | JSONB string lists for technologies, datasets, models, hardware, constraints, plus approved notes and revision metadata. |
+| `course_ingestions` | Optional FK to resulting course (`SET NULL`), status/created index | Source type/name/SHA-256, exact extracted text, private local blob reference, parser version, reviewed ParsedCourse JSONB, warnings, lifecycle status, revision, and resulting course ID. No binary bytes are stored in PostgreSQL. |
+
+`course_ingestions` is introduced in Alembic revision `20261213_0003`. Drafts are
+separate from courses. The local ingestion volume holds original uploaded bytes under
+generated UUID paths; database records own those references. Cancelling retains
+source bytes and provenance. Automatic retention cleanup is not implemented.
+Confirmation inserts the course, projects/tasks, technical context, and ingestion link
+within one transaction. Confirm retries return the existing course instead of making
+a duplicate. Pasted text has no file reference; its exact submitted Unicode string is
+retained in `source_text`.
+
+The JSONB curriculum preserves parser-only fields that have no course columns yet,
+including original numbering, source references, task requirements, industry
+relevance, target roles, methodology, supporting deliverables, proposed allocations,
+and unrecognized source content. Confirmation maps course/project/task fields to the
+relational model; additional reviewed fields stay in the ingestion record. Proposed
+allocations remain explicitly separate and are not copied to official course hours
+or project/task hour columns.
 
 Project/task positions are zero-based and ordered explicitly. The service appends
 when position is omitted. PostgreSQL uniqueness constraints serialize duplicate

@@ -1,74 +1,92 @@
-# Development status - CF-002-R1
+# Development status - CF-003
 
 **As of:** 2026-12-13 (Asia/Shanghai)
 
-**Branch:** `feat/cf-002-persistent-course-management`
+**Branch:** `feat/cf-003-chinese-course-ingestion`
 
-**Base:** `a73f054751b15d05f37e232d74ed50aa8933c242`
-**State:** R1 implementation and verification complete; commit and independent review pending.
+**Base:** `3795d3b07995f877e70cc36da6145ec738a2e157` (accepted `origin/main`)
 
-## Corrections implemented
+**State:** Implementation and verification complete; local commit pending.
 
-- Documented mandatory fully offline normal use, the primary NVIDIA workstation and
-  private-LAN AMD inference workstation, local PostgreSQL/artifacts/embeddings,
-  configurable Ollama endpoints and models, bounded future scheduling, no cloud
-  fallback, network boundaries, and offline dependency/image provisioning in
-  `docs/OFFLINE_ARCHITECTURE.md`. Updated repository guidance, requirements, README,
-  architecture, decisions, and implementation plan to inherit this requirement.
-- Task creation defaults to pending, not verified, and not requested. General task
-  APIs reject caller-supplied verification or approval outcomes. Future evidence,
-  approval, reopening, and verification invalidation requirements are documented.
-- Archived courses remain readable; project/task creation and project, task, and
-  technical-context mutations are rejected.
-- Added migration `20261213_0002_independent_hour_requirements.py` without modifying
-  migration 0001. Existing shared qualifiers populate both new fields; downgrade
-  preserves the total qualifier because a shared field cannot represent differing
-  values. Updated persistence, API contracts, mappers, frontend forms/types, and docs.
-- PATCH contracts reject explicit null for non-nullable fields while preserving
-  optional-field clearing and omission behavior. Exact/exact hours enforce practical
-  hours not exceeding total; valid mixed qualifiers remain accepted.
-- Updated the PostgreSQL demonstration with the exact hyphenated official Chinese
-  course title and preserved all four task titles. Verified minimum total/practical
-  hours of 64/32, null project/task hours, and FabriD as the selected dataset.
-- Reviewed lock ordering and read-only query locks; added a concurrent revision race
-  test and coverage that partial technical-context updates preserve omitted fields.
+## Implemented
+
+- Added deterministic local ingestion for pasted text, UTF-8 TXT, Markdown, a
+  documented structured JSON shape, DOCX paragraphs/tables, and text-based PDF.
+  Image-only PDFs receive an explicit OCR-unavailable failure. No model or external
+  parser is used.
+- Added staged parsing contracts for course, project, task, requirements, source
+  references, warnings, proposed hours, and preserved unrecognized source content.
+  The parser recognizes Chinese/Arabic numbering, English/Chinese headings, Markdown,
+  simple tables, and common labeled course facts. It preserves original source text
+  and title punctuation; uncertainty and duplicate identifiers produce review notes.
+- Added source SHA-256 and original upload preservation under generated UUID paths
+  in `CF_INGESTION_ROOT`, with size/expansion/page bounds, suffix checks, symlink and
+  traversal defenses, and a dedicated Compose volume.
+- Added Alembic revision `20261213_0003_course_ingestions`, revision-guarded review,
+  cancellation, original file retrieval, and atomic, idempotent course confirmation.
+  Confirmation maps course/project/task fields into PostgreSQL and maps selected
+  datasets and required technologies/hardware into the initial technical context.
+  Additional reviewed parser fields remain in the ingestion JSONB record.
+- Added course import UI with text/file source input, warnings, source comparison,
+  editable course/project/task fields, ordering controls, explicit save and human
+  confirmation, and navigation to the persisted course workspace.
+- Corrected official-hour validation for legacy shared qualifiers: an exact total
+  cannot be below a practical minimum, while a minimum total can be below an exact
+  practical amount. Legacy required qualifier PATCH nulls are rejected. Proposed
+  allocations are represented separately from official hour requirements.
+- Added a test-only demonstration fixture extracted directly from the supplied
+  CF-003 request and a separate exact title reference fixture.
 
 ## Verification actually run
 
-- Disposable PostgreSQL integration suite in the isolated Docker test image:
-  **85 passed**. Coverage includes persistence/restart reads, archived mutations,
-  invalid task outcome writes, invalid PATCH nulls, concurrent revision conflicts,
-  partial context preservation, official fixture data, and the legacy migration test.
-- Explicit migration downgrade to `20261213_0001`, upgrade to head, and `alembic
-  check`: passed; no model/schema differences detected.
-- Backend Ruff lint and format checks: passed (**25 files**). Python `pip check` in the
-  isolated project image: no broken requirements.
-- Frontend Vitest: **7 passed**. TypeScript/Vite production build and Prettier check:
+- Full test suite against the isolated disposable PostgreSQL database in the
+  `courseforge-cf002r1_database` internal Docker network: **108 passed**. This
+  includes the exact seven-project/22-task demonstration, review revisions,
+  idempotent confirmation, restart persistence, uploaded-byte preservation, and
+  injected rollback after a task write failure.
+- Targeted parser/extractor/schema suite with Docker networking disabled:
+  **77 passed** using `docker run --network none`. Parsing does not need Ollama or
+  internet access.
+- Migration 0003 `upgrade head`, `downgrade 20261213_0002`, re-upgrade to head, and
+  `alembic check` passed against the disposable database; no ORM/schema drift.
+- Frontend tests: **9 passed**. TypeScript/Vite production build and Prettier check
   passed.
-- Built the backend test image using the cached Python base image. The host Python
-  environment has no pytest/Ruff installed; the project checks above ran in the
-  isolated project image instead.
-- Code and configuration inspection found no cloud inference, external database,
-  embedding, or telemetry clients in the normal backend/frontend runtime. A fully
-  disconnected end-to-end runtime was not simulated.
-- Docker frontend image build remains unverified: an earlier attempt was blocked
-  fetching Docker Hub authorization tokens for its base images. The offline image
-  save/load procedure is documented; it has not been exercised as a complete bundle.
-- Browser verification was unavailable because no browser access host was provided;
-  no visual UI verification is claimed.
-- No Ollama installation/integration, model download, FabriD download, course manual,
-  or external inference was performed.
+- Ruff lint and format checks passed for 36 backend/test files; `pip check` reported
+  no broken requirements.
+- `docker compose -f infrastructure/compose.yaml config -q` passed with temporary
+  validation-only local environment values.
+- Backend test image built with pinned python-docx and pypdf dependencies using
+  Docker's connected package acquisition. The host Python 3.12 is not provisioned
+  with project requirements, so Python checks ran inside the project container.
+- Browser inventory returned no browsers and reported that the browser access host
+  is unavailable. No visual/browser verification is claimed.
+- PostgreSQL integration tests ran on Docker network
+  `courseforge-cf002r1_database`, which Docker reports as `Internal=true`; it has no
+  external internet route. Offline parsing/extraction tests separately ran with
+  Docker `--network none`. No Ollama service is configured or required.
+- No FabriD download, model installation, generated manuals, or course task
+  implementation code was created.
 
-## Remaining limits and handoff
+## Known limitations
 
-- This remains a local single-operator application without authentication or
-  multi-user authorization. Keep services loopback-bound unless a separately reviewed
-  authenticated LAN deployment is implemented.
-- The two-endpoint Ollama gateway, AMD acceleration verification, local embeddings,
-  inference queue/recovery, course ingestion, and other later milestones are
-  documented requirements only; they are not implemented in CF-002-R1.
-- Test output includes the existing Starlette/httpx and Alembic configuration
-  deprecation warnings; they did not fail verification.
-- Changes remain uncommitted. Commit on this feature branch with
-  `fix(CF-002): harden persistence and enforce offline architecture`, push the branch,
-  and stop for independent review. Do not merge into main.
+- Deterministic parsing recognizes common heading and labeled-field patterns; it is
+  not a general semantic parser. The user must compare source and draft and resolve
+  warnings before confirmation.
+- Legacy `.doc`, scanned PDF OCR, macros, remote document assets, LLM parsing, and
+  arbitrary table semantics are unsupported.
+- `industry_relevance`, target roles, methodology, supporting deliverables, source
+  numbering/references, proposals, and unmapped content are retained in the ingestion
+  curriculum record because existing course/project/task tables have no dedicated
+  columns for each field.
+- Uploaded files remain stored after cancel/confirm to preserve provenance. A reviewed
+  retention and cleanup workflow is not implemented.
+- The frontend currently allows editing values and ordering and adding projects/tasks;
+  deletion and task/project move operations are intentionally limited to avoid
+  implicit destructive edits. Project/task descriptions and hours are reviewable.
+- The application remains a local single-operator deployment without authentication.
+
+## Handoff
+
+The verified implementation is ready for the requested commit on
+`feat/cf-003-chinese-course-ingestion`. Do not merge or begin CF-004 before
+independent review.

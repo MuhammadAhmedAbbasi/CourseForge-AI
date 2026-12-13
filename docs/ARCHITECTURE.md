@@ -1,6 +1,7 @@
 # CourseForge AI architecture
 
-CF-002 turns the CF-001 local-first control plane into a persistent course manager.
+CF-002 turns the CF-001 local-first control plane into a persistent course manager;
+CF-003 adds the offline ingestion and review workflow.
 The React/Vite frontend is the single local operator surface and calls the versioned
 FastAPI backend. API handlers validate request contracts and delegate to transactional
 services; repositories own SQLAlchemy queries. PostgreSQL is authoritative for
@@ -33,6 +34,15 @@ The current local deployment is intended for one operator on the same machine. T
 Compose frontend and API ports bind to loopback. CORS restricts browser origins but
 does not authenticate API callers. Do not bind the API or reverse proxy to a LAN or
 public interface until authentication and authorization are implemented.
+
+Course ingestion is a local deterministic pipeline. Source bytes are bounded and
+stored in a dedicated ingestion volume, text is extracted without network access,
+and a versioned parser produces a human-editable JSONB draft. Confirmation uses one
+PostgreSQL transaction for the course, ordered projects/tasks, initial technical
+context, and resulting course reference. There is no LLM, OCR, or external parser
+dependency in this milestone. Original bytes remain owned by the ingestion record's
+local storage lifecycle; cancelling does not delete them, and no retention sweeper
+currently removes them automatically.
 
 ```mermaid
 flowchart LR

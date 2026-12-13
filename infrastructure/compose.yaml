@@ -25,6 +25,7 @@ services:
       CF_LOG_LEVEL: INFO
       CF_CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080","http://localhost:5173","http://127.0.0.1:5173","http://localhost:5174","http://127.0.0.1:5174"]'
       CF_ARTIFACT_ROOT: /data/workspaces
+      CF_INGESTION_ROOT: /data/ingestion-sources
       # Independently supplied URL avoids incorrectly interpolating unescaped passwords.
       CF_DATABASE_URL: ${CF_DATABASE_URL:?Set CF_DATABASE_URL for the postgres service in .env}
     ports: ["127.0.0.1:8000:8000"]
@@ -37,6 +38,8 @@ services:
       timeout: 5s
       retries: 6
     read_only: true
+    volumes:
+      - ingestion_sources:/data/ingestion-sources
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -54,6 +57,7 @@ services:
 
 volumes:
   postgres_data:
+  ingestion_sources:
 
 networks:
   database:

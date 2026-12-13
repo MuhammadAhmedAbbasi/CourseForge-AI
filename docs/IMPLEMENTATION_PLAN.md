@@ -1,6 +1,6 @@
-# Implementation plan after CF-002
+# Implementation plan after CF-003
 
-CF-001 foundation and CF-002 persistent course management are implemented. The
+CF-001 foundation, CF-002 persistence, and CF-003 offline ingestion are implemented. The
 remaining milestones should be independently reviewed and tested.
 
 All milestones inherit the fully offline constraint documented in
@@ -23,8 +23,8 @@ All milestones inherit the fully offline constraint documented in
    references, resumability, bounded retries, cancellation, and local observability.
 7. **Isolated execution worker** — choose and threat-model the sandbox, enforce
    resource/network/filesystem limits, and return evidence without host execution.
-8. **Course authoring UX expansion** — add import/review workflows with empty,
-   loading, error, approval, and responsive states, then browser-test journeys.
+8. **Course authoring UX expansion** — extend ingestion review for unresolved parser
+   patterns with approval and responsive states, then browser-test journeys.
 
 No milestone should silently enable autonomous execution, external data transfer,
 or a new infrastructure service without a reviewed decision and acceptance tests.

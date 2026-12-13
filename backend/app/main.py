@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 
 from app import __version__
 from app.api.courses import router as courses_router
+from app.api.ingestions import router as ingestions_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db import check_database
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             500: {"model": ErrorResponse, "description": "Internal error"},
         },
     )
+    app.state.settings = settings
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -152,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     app.include_router(courses_router)
+    app.include_router(ingestions_router)
 
     @app.get("/api/v1/ready", response_model=ReadyResponse, tags=["system"])
     def ready() -> ReadyResponse:

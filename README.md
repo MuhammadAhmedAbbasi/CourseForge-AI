@@ -1,14 +1,20 @@
 # CourseForge AI
 
 CourseForge AI is a local-first technical course development workspace. CF-002 adds
-persistent course, project, task, and course technical-context management on top of
-the CF-001 FastAPI and React foundation. AI agents, automatic course parsing, artifact
-storage, and generated-code execution remain out of scope.
+persistent course, project, task, and course technical-context management. CF-003
+adds deterministic offline outline ingestion, local document extraction, review, and
+atomic course confirmation. LLM parsing, agents, artifact registries, and generated-
+code execution remain out of scope.
 
 Normal operation must work fully offline. Future inference is restricted to configured
 local or explicitly approved private-LAN Ollama endpoints; cloud inference and
 fallback, external embeddings, cloud persistence, and telemetry are prohibited. See
 [the mandatory offline architecture](docs/OFFLINE_ARCHITECTURE.md).
+
+Course ingestion supports pasted text, UTF-8 TXT, Markdown, structured JSON, DOCX,
+and text-based PDF. It preserves the original source and checksum, produces a
+revision-guarded review draft, and creates the course only after explicit confirmation.
+See [the ingestion API and security contract](docs/API_CONTRACTS.md#offline-course-ingestion).
 
 ## Local development
 
@@ -103,5 +109,5 @@ docker run --rm --network courseforge_database `
 
 Create and migrate `courseforge_test` separately before running the suite. Never use
 the normal course database for destructive migration verification. See
-[development status](DEVELOPMENT_STATUS.md) for actual CF-002 results and
+[development status](DEVELOPMENT_STATUS.md) for actual CF-003 results and
 environment-specific verification gaps.

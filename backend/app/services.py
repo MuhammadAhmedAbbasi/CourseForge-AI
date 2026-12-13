@@ -113,10 +113,10 @@ def _validate_course_hours(course: Course, values: dict[str, Any]) -> None:
         total is not None
         and practical is not None
         and total_rule == "exact"
-        and practical_rule == "exact"
+        and practical_rule in {"exact", "minimum"}
         and practical > total
     ):
-        raise Conflict("Exact practical teaching hours cannot exceed exact total hours")
+        raise Conflict("Official practical hours cannot exceed an exact total-hours limit")
 
 
 class CourseService:

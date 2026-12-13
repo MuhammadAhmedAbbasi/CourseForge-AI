@@ -64,9 +64,10 @@ publish it to the public internet. Network policy should allow the application o
 to the local database, local filesystem, and explicitly configured private Ollama
 addresses. A disconnected internet route must not alter inference behavior.
 
-CF-002 does not implement a model gateway, Ollama calls, authentication, or local
-network scheduler. This document defines constraints for future work and does not
-claim those integrations are running.
+CF-003 parsing and document extraction execute locally and do not call either Ollama
+server. Ingestion remains usable when both inference workstations are unavailable.
+The model gateway, Ollama calls, authentication, and local network scheduler remain
+future work. No integration is claimed to be running.
 
 ## Offline provisioning
 

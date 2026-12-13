@@ -1,7 +1,7 @@
 # CourseForge AI repository guidance
 
 ## Scope and architecture
-- CF-001 foundation and CF-002 persistence are the current implementation scope. See REQUIREMENTS.md and DEVELOPMENT_STATUS.md.
+- CF-001 foundation, CF-002 persistence, and CF-003 offline ingestion are implemented. See REQUIREMENTS.md and DEVELOPMENT_STATUS.md.
 - `backend/app` owns the HTTP API, configuration, and versioned Pydantic contracts.
 - PostgreSQL is authoritative for courses, projects, tasks, and course technical context. Alembic migrations are mandatory; never call `create_all()` at startup.
 - `frontend` is React/TypeScript/Vite/Tailwind. It calls the real health endpoint.
@@ -10,6 +10,7 @@
 - Never introduce invented application data or claim configured integrations are operational.
 - Normal application use must work fully offline. No cloud inference/database/vector store/embeddings/telemetry or external fallback; only configured local or explicitly approved private-LAN Ollama endpoints are allowed for future inference. See docs/OFFLINE_ARCHITECTURE.md.
 - Do not hardcode private LAN addresses, install Ollama, download models, or assume AMD acceleration works. Never expose Ollama publicly.
+- Course parsing/extraction must remain deterministic and local until a separately reviewed local Ollama gateway exists. Every parsed curriculum requires human review before atomic course creation. Preserve source provenance and never fabricate course content.
 - COURSE_DEVELOPMENT_RULES.md was absent at initialization. If added, read and preserve it.
 
 ## Development

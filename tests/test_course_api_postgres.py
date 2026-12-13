@@ -24,14 +24,21 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def postgres_client(monkeypatch) -> Generator[tuple[TestClient, Session], None, None]:
+def postgres_client(monkeypatch, tmp_path) -> Generator[tuple[TestClient, Session], None, None]:
     assert TEST_DATABASE_URL is not None
     monkeypatch.setenv("CF_DATABASE_URL", TEST_DATABASE_URL)
     get_settings.cache_clear()
     get_engine.cache_clear()
     engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
     factory = sessionmaker(engine, expire_on_commit=False)
-    app = create_app(Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL))
+    app = create_app(
+        Settings(
+            _env_file=None,
+            environment="test",
+            database_url=TEST_DATABASE_URL,
+            ingestion_root=tmp_path / "ingestions",
+        )
+    )
 
     def database_session():
         with factory() as session:
@@ -58,7 +65,9 @@ def cleanup_course(session: Session, course_id: str) -> None:
 
 def test_postgres_course_curriculum_context_revision_and_restart(postgres_client):
     client, session = postgres_client
-    title = "\u5236\u9020\u884c\u4e1a\u6570\u636e\u9a71\u52a8-\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u7efc\u5408\u9879\u76ee\u5b9e\u8bad"
+    title = (Path(__file__).parent / "fixtures" / "cf003_official_course_title.txt").read_text(
+        encoding="utf-8"
+    )
     response = client.post(
         "/api/v1/courses",
         json={
@@ -380,6 +389,233 @@ def test_concurrent_course_updates_allow_one_revision_winner(postgres_client):
         assert final.json()["description"] in {"first", "second"}
     finally:
         cleanup_course(cleanup_session, course_id)
+
+
+def test_ingestion_review_confirmation_is_atomic_idempotent_and_persistent(postgres_client):
+    import hashlib
+
+    client, session = postgres_client
+    source = (
+        "\u8bfe\u7a0b\u540d\u79f0:\u5236\u9020\u884c\u4e1a-\u6570\u636e\u9a71\u52a8"
+        "\u7684\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u7efc\u5408\u9879\u76ee\u5b9e\u8bad\n"
+        "\u8bfe\u7a0b\u76ee\u6807: \u4e00\u4f53\u5316\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\n"
+        "\u603b\u5b66\u65f6: \u4e0d\u5c11\u4e8e64\n"
+        "\u5b9e\u8df5\u5b66\u65f6: \u4e0d\u5c11\u4e8e32\n"
+        "\u6570\u636e\u96c6: FabriD\n"
+        "\u9879\u76ee1: \u7b2c\u4e00\u4e2a\u9879\u76ee\n"
+        "\u4efb\u52a11: \u7b2c\u4e00\u4e2a\u4efb\u52a1\n"
+        "\u4efb\u52a12: \u7b2c\u4e8c\u4e2a\u4efb\u52a1"
+    )
+    created = client.post("/api/v1/ingestions/text", json={"text": source})
+    assert created.status_code == 201, created.text
+    draft = created.json()
+    assert draft["status"] == "needs_review"
+    assert draft["source_sha256"] == hashlib.sha256(source.encode("utf-8")).hexdigest()
+    assert draft["course_id"] is None
+    assert draft["curriculum"]["datasets"] == ["FabriD"]
+    assert len(draft["curriculum"]["projects"]) == 1
+
+    detail = client.get(f"/api/v1/ingestions/{draft['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["source_text"] == source
+    curriculum = detail.json()["curriculum"]
+    curriculum["description"] = "Reviewed integrated course"
+    reviewed = client.patch(
+        f"/api/v1/ingestions/{draft['id']}/review",
+        json={"expected_revision": draft["revision"], "curriculum": curriculum},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["status"] == "ready_for_confirmation"
+    stale = client.patch(
+        f"/api/v1/ingestions/{draft['id']}/review",
+        json={"expected_revision": draft["revision"], "curriculum": curriculum},
+    )
+    assert stale.status_code == 409
+
+    confirmed = client.post(
+        f"/api/v1/ingestions/{draft['id']}/confirm",
+        json={"expected_revision": reviewed.json()["revision"]},
+    )
+    assert confirmed.status_code == 201, confirmed.text
+    result = confirmed.json()
+    course_id = result["course"]["id"]
+    assert result["already_confirmed"] is False
+    assert result["course"]["title_zh"] == draft["curriculum"]["title_zh"]
+    assert result["course"]["original_outline"] == source
+
+    curriculum_response = client.get(f"/api/v1/courses/{course_id}/curriculum")
+    assert curriculum_response.status_code == 200
+    persisted = curriculum_response.json()
+    assert len(persisted["projects"]) == 1
+    assert len(persisted["projects"][0]["tasks"]) == 2
+    assert [task["position"] for task in persisted["projects"][0]["tasks"]] == [0, 1]
+    assert all(task["teaching_hours"] is None for task in persisted["projects"][0]["tasks"])
+    assert persisted["course"]["total_teaching_hours"] == "64.00"
+    assert persisted["course"]["practical_teaching_hours"] == "32.00"
+    context = client.get(f"/api/v1/courses/{course_id}/technical-context").json()
+    assert context["datasets"] == ["FabriD"]
+
+    repeated = client.post(
+        f"/api/v1/ingestions/{draft['id']}/confirm",
+        json={"expected_revision": 1},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["already_confirmed"] is True
+    assert repeated.json()["course"]["id"] == course_id
+
+    from sqlalchemy import text
+
+    try:
+        with TestClient(
+            create_app(Settings(_env_file=None, database_url=TEST_DATABASE_URL))
+        ) as restarted:
+            assert (
+                restarted.get(f"/api/v1/ingestions/{draft['id']}").json()["course_id"] == course_id
+            )
+            assert restarted.get(f"/api/v1/courses/{course_id}/curriculum").status_code == 200
+    finally:
+        session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": draft["id"]})
+        cleanup_course(session, course_id)
+
+
+def test_ingestion_upload_preserves_original_file_and_rejects_unsafe_names(postgres_client):
+    import hashlib
+
+    client, session = postgres_client
+    payload = "\u8bfe\u7a0b\n\u9879\u76ee1: \u89c6\u89c9\n\u4efb\u52a11: \u5bfc\u5165".encode()
+    malicious = client.post(
+        "/api/v1/ingestions/file",
+        params={"filename": "../../escape.txt"},
+        content=payload,
+        headers={"Content-Type": "text/plain"},
+    )
+    assert malicious.status_code == 201, malicious.text
+    record = malicious.json()
+    assert record["original_filename"] == "escape.txt"
+    assert record["source_sha256"] == hashlib.sha256(payload).hexdigest()
+    downloaded = client.get(f"/api/v1/ingestions/{record['id']}/source")
+    assert downloaded.status_code == 200
+    assert downloaded.content == payload
+    unsupported = client.post(
+        "/api/v1/ingestions/file",
+        params={"filename": "bad.doc"},
+        content=payload,
+    )
+    assert unsupported.status_code == 400
+    assert (
+        client.post(
+            f"/api/v1/ingestions/{record['id']}/cancel",
+            json={"expected_revision": record["revision"]},
+        ).json()["status"]
+        == "cancelled"
+    )
+    from sqlalchemy import text
+
+    session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": record["id"]})
+    session.commit()
+
+
+def test_ingestion_confirmation_rolls_back_course_when_task_insert_fails(
+    postgres_client, monkeypatch
+):
+    from app.models import Course, CourseIngestion, Task
+    from sqlalchemy import event, select, text
+    from sqlalchemy.orm import Session as SQLAlchemySession
+
+    client, session = postgres_client
+    created = client.post(
+        "/api/v1/ingestions/text",
+        json={
+            "text": (
+                "\u8bfe\u7a0b\u540d\u79f0:\u56de\u6eda\u8bfe\u7a0b\n"
+                "\u9879\u76ee1:\u9879\u76ee\n\u4efb\u52a11:\u4efb\u52a1"
+            )
+        },
+    )
+    assert created.status_code == 201
+    draft = created.json()
+    reviewed = client.patch(
+        f"/api/v1/ingestions/{draft['id']}/review",
+        json={
+            "expected_revision": draft["revision"],
+            "curriculum": draft["curriculum"],
+        },
+    )
+    assert reviewed.status_code == 200
+
+    def fail_on_task_flush(session_arg, flush_context, instances):
+        if any(isinstance(item, Task) for item in session_arg.new):
+            raise RuntimeError("simulated task persistence failure")
+
+    event.listen(SQLAlchemySession, "before_flush", fail_on_task_flush)
+    try:
+        failed = client.post(
+            f"/api/v1/ingestions/{draft['id']}/confirm",
+            json={"expected_revision": reviewed.json()["revision"]},
+        )
+    finally:
+        event.remove(SQLAlchemySession, "before_flush", fail_on_task_flush)
+    assert failed.status_code == 500
+    assert (
+        session.scalar(
+            select(CourseIngestion).where(CourseIngestion.id == UUID(draft["id"]))
+        ).status
+        == "ready_for_confirmation"
+    )
+    assert (
+        session.scalar(select(Course).where(Course.title_zh == "\u56de\u6eda\u8bfe\u7a0b")) is None
+    )
+    session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": draft["id"]})
+    session.commit()
+
+
+def test_demonstration_ingestion_persists_seven_projects_and_twenty_two_tasks(postgres_client):
+    from sqlalchemy import text
+
+    client, session = postgres_client
+    outline = (Path(__file__).parent / "fixtures" / "cf003_demonstration_outline.md").read_text(
+        encoding="utf-8"
+    )
+    expected_title = (
+        Path(__file__).parent / "fixtures" / "cf003_official_course_title.txt"
+    ).read_text(encoding="utf-8")
+    draft = client.post("/api/v1/ingestions/text", json={"text": outline})
+    assert draft.status_code == 201, draft.text
+    ingestion = draft.json()
+    assert ingestion["curriculum"]["title_zh"] == expected_title
+    assert len(ingestion["curriculum"]["projects"]) == 7
+    assert sum(len(project["tasks"]) for project in ingestion["curriculum"]["projects"]) == 22
+    reviewed = client.patch(
+        f"/api/v1/ingestions/{ingestion['id']}/review",
+        json={
+            "expected_revision": ingestion["revision"],
+            "curriculum": ingestion["curriculum"],
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    confirmed = client.post(
+        f"/api/v1/ingestions/{ingestion['id']}/confirm",
+        json={"expected_revision": reviewed.json()["revision"]},
+    )
+    assert confirmed.status_code == 201, confirmed.text
+    course_id = confirmed.json()["course"]["id"]
+    curriculum = client.get(f"/api/v1/courses/{course_id}/curriculum").json()
+    assert [len(project["tasks"]) for project in curriculum["projects"]] == [4, 3, 3, 3, 3, 3, 3]
+    assert sum(len(project["tasks"]) for project in curriculum["projects"]) == 22
+    assert curriculum["course"]["title_zh"] == expected_title
+    assert curriculum["course"]["total_teaching_hours_requirement"] == "minimum"
+    assert curriculum["course"]["practical_teaching_hours_requirement"] == "minimum"
+    assert all(project["teaching_hours"] is None for project in curriculum["projects"])
+    assert all(
+        task["teaching_hours"] is None
+        for project in curriculum["projects"]
+        for task in project["tasks"]
+    )
+    assert client.get(f"/api/v1/courses/{course_id}/technical-context").json()["datasets"] == [
+        "FabriD"
+    ]
+    session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": ingestion["id"]})
+    cleanup_course(session, course_id)
 
 
 def test_legacy_course_hour_qualifier_migrates_to_both_independent_fields(postgres_client):

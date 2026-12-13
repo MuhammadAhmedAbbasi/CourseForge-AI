@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     ]
     database_url: SecretStr | None = None
     artifact_root: Path = REPO_ROOT / "workspaces"
+    ingestion_root: Path = REPO_ROOT / "workspaces" / "ingestion_sources"
 
     @field_validator("cors_origins")
     @classmethod
@@ -57,6 +58,11 @@ class Settings(BaseSettings):
     @field_validator("artifact_root")
     @classmethod
     def absolute_artifact_root(cls, value: Path) -> Path:
+        return value.resolve() if value.is_absolute() else (REPO_ROOT / value).resolve()
+
+    @field_validator("ingestion_root")
+    @classmethod
+    def absolute_ingestion_root(cls, value: Path) -> Path:
         return value.resolve() if value.is_absolute() else (REPO_ROOT / value).resolve()
 
 

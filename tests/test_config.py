@@ -47,4 +47,5 @@ def test_database_is_lazy_and_models_are_registered(monkeypatch):
         "projects",
         "tasks",
         "course_technical_contexts",
+        "course_ingestions",
     }

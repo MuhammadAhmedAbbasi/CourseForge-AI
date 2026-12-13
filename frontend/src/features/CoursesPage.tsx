@@ -3,6 +3,7 @@ import { archiveCourse, listCourses } from "../api";
 import type { Course, LifecycleStatus } from "../types";
 import { CourseForm } from "../components/CourseForm";
 import { EmptyState } from "./OverviewPage";
+import { IngestionWorkspace } from "./IngestionWorkspace";
 
 interface CoursesPageProps {
   onOpenCourse: (id: string) => void;
@@ -16,8 +17,18 @@ export function CoursesPage({ onOpenCourse }: CoursesPageProps) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<LifecycleStatus | "all">("all");
   const [showForm, setShowForm] = useState(false);
+  const [showImporter, setShowImporter] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  if (showImporter) {
+    return (
+      <IngestionWorkspace
+        onBack={() => setShowImporter(false)}
+        onCreated={(id) => onOpenCourse(id)}
+      />
+    );
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -72,6 +83,9 @@ export function CoursesPage({ onOpenCourse }: CoursesPageProps) {
           <p className="eyebrow">CURRICULUM LIBRARY</p>
           <h1>All courses.</h1>
         </div>
+        <button className="quiet-button" onClick={() => setShowImporter(true)}>
+          Import course
+        </button>
         <button className="primary-button" onClick={() => setShowForm(true)}>
           Create course <span aria-hidden="true">↗</span>
         </button>

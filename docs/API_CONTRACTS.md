@@ -74,3 +74,50 @@ ID, schema version, entity ID, revision, actor, occurred-at timestamp, and prove
 This local release has no user authentication or multi-user authorization. Keep the
 API on loopback or behind an authenticated deployment boundary; CORS alone does not
 protect course data.
+
+## Offline course ingestion
+
+All ingestion routes are local deterministic operations and remain independent of
+Ollama availability. `POST /api/v1/ingestions/text` accepts `{ "text": "..." }` up
+to 1,000,000 characters. `POST /api/v1/ingestions/file?filename=...` accepts raw
+file bytes up to 5 MiB; supported suffixes are `.txt`, `.md`, `.markdown`, `.json`,
+`.docx`, and `.pdf`. Text files must be UTF-8. DOCX paragraphs/tables and selectable
+PDF text are extracted locally. Scanned PDFs produce a failed ingestion explaining
+that OCR is not available. Legacy `.doc` is unsupported.
+
+- `POST /api/v1/ingestions/text` — create and parse a pasted-text review draft.
+- `POST /api/v1/ingestions/file?filename=...` — preserve uploaded bytes locally,
+  extract text, and create a review draft.
+- `GET /api/v1/ingestions?limit=25&offset=0` — list summaries.
+- `GET /api/v1/ingestions/{id}` — get source text, curriculum, warnings, and provenance.
+- `GET /api/v1/ingestions/{id}/source` — download original upload bytes.
+- `PATCH /api/v1/ingestions/{id}/review` — replace the reviewed curriculum using
+  `{ "expected_revision": 1, "curriculum": { ... } }`.
+- `POST /api/v1/ingestions/{id}/confirm` — explicitly confirm a saved valid review.
+- `POST /api/v1/ingestions/{id}/cancel` — mark a draft cancelled, retaining source.
+
+The record retains SHA-256 of original text bytes or uploaded bytes, source type and
+safe original filename, original extracted text, local file reference, parser version,
+curriculum JSON, warnings, status, revision, and resulting course ID. Uploaded file
+paths are generated from UUIDs under `CF_INGESTION_ROOT`; filenames never select a
+storage destination. The dedicated Compose volume is mounted only at this path.
+Archives are not unpacked, DOCX expansion and PDF pages are bounded, and documents
+are never executed or fetched remotely.
+
+Text/Markdown parsing recognizes labeled course facts, Chinese/English project and
+task headings, numbered Markdown headings/lists, simple extracted tables, and
+Chinese/Arabic numbering. JSON accepts the `ParsedCourse` shape with optional
+zero-based positions or `{ "schema_version": "1.0", "course": ... }`. The
+deterministic parser reports missing titles, duplicate identifiers, orphan headings,
+hour inconsistencies, and unrecognized content. Original text and title punctuation
+remain unchanged. This is not a general-purpose Chinese semantic parser; inspect the
+source and edit the structured draft before confirmation.
+
+Course creation is separate from parsing. Review writes require `expected_revision`;
+stale writes return 409. Confirmation locks the ingestion, validates the saved
+curriculum, then inserts one course, its ordered projects/tasks, one technical context,
+and the resulting course link in a single transaction. Repeating confirmation returns
+the existing course. Any failed insert rolls the entire transaction back. Dataset
+names are preserved as user-selected labels; no licensing, class mapping, or data
+availability is inferred. Original uploads remain stored after cancellation and
+confirmation; automatic retention cleanup is not implemented yet.
