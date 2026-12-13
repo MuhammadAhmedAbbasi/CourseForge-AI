@@ -1,0 +1,60 @@
+name: courseforge
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-courseforge}
+      POSTGRES_USER: ${POSTGRES_USER:-courseforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your untracked .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [database]
+
+  backend:
+    build:
+      context: ..
+      dockerfile: infrastructure/backend.Dockerfile
+    environment:
+      CF_ENVIRONMENT: development
+      CF_LOG_LEVEL: INFO
+      CF_CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
+      CF_ARTIFACT_ROOT: /data/workspaces
+      # Independently supplied URL avoids incorrectly interpolating unescaped passwords.
+      CF_DATABASE_URL: ${CF_DATABASE_URL:?Set CF_DATABASE_URL for the postgres service in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [database, web]
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infrastructure/frontend.Dockerfile
+    ports: ["127.0.0.1:8080:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [web]
+
+volumes:
+  postgres_data:
+
+networks:
+  database:
+    internal: true
+  web:
