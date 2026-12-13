@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from docx import Document
 from pypdf import PdfReader
@@ -28,6 +35,108 @@ class SourceExtractionError(ValueError):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def extract_source_isolated(
+    source_type: IngestionSourceType,
+    payload: bytes,
+    *,
+    timeout_seconds: float,
+    memory_limit_mb: int,
+    concurrency_limiter: threading.BoundedSemaphore,
+) -> ExtractedSource:
+    """Run untrusted-document parsing in a bounded, network-disabled child process."""
+    if len(payload) > MAX_SOURCE_BYTES:
+        raise SourceExtractionError("source_too_large", "The source file exceeds the size limit.")
+    acquired = concurrency_limiter.acquire(timeout=timeout_seconds)
+    if not acquired:
+        raise SourceExtractionError(
+            "extraction_capacity_timeout", "Document processing is busy; retry the upload."
+        )
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        package_root = str(Path(__file__).resolve().parents[2])
+        child_environment = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": package_root,
+            "PYTHONIOENCODING": "utf-8",
+            "CF_INGESTION_MEMORY_MB": str(memory_limit_mb),
+            "CF_INGESTION_CPU_SECONDS": str(max(1, int(timeout_seconds) + 1)),
+        }
+        if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+            child_environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        process = subprocess.Popen(
+            [sys.executable, "-m", "app.ingestion.worker", source_type.value],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=package_root,
+            env=child_environment,
+            start_new_session=(os.name != "nt"),
+        )
+        try:
+            stdout, _ = process.communicate(input=payload, timeout=timeout_seconds)
+        except subprocess.TimeoutExpired as exc:
+            _terminate_worker(process)
+            raise SourceExtractionError(
+                "extraction_timeout", "Document processing exceeded its time limit."
+            ) from exc
+        if process.returncode != 0:
+            raise SourceExtractionError(
+                "extraction_resource_limit",
+                "Document processing exceeded an available system resource limit.",
+            )
+        try:
+            result = json.loads(stdout)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SourceExtractionError(
+                "extraction_worker_failed",
+                "The local document processor returned an invalid result.",
+            ) from exc
+        if result.get("error"):
+            raise SourceExtractionError(result["error"]["code"], result["error"]["message"])
+        extracted_text = result.get("text")
+        if not isinstance(extracted_text, str) or len(extracted_text) > MAX_EXTRACTED_CHARACTERS:
+            raise SourceExtractionError(
+                "extraction_worker_failed",
+                "The local document processor returned an invalid result.",
+            )
+        if not extracted_text.strip():
+            code = "image_only_pdf" if source_type == IngestionSourceType.PDF else "empty_document"
+            message = (
+                "No selectable text was found. Image-only PDFs require a later OCR workflow."
+                if source_type == IngestionSourceType.PDF
+                else "The document contains no usable text."
+            )
+            raise SourceExtractionError(code, message)
+        return ExtractedSource(source_type=source_type, text=extracted_text)
+    except OSError as exc:
+        if isinstance(exc, SourceExtractionError):
+            raise
+        raise SourceExtractionError(
+            "extraction_worker_failed", "The local document processor could not start."
+        ) from exc
+    finally:
+        if process and process.poll() is None:
+            _terminate_worker(process)
+        concurrency_limiter.release()
+
+
+def _terminate_worker(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            process.kill()
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        process.kill()
+    try:
+        process.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
 
 
 def extract_source(source_type: IngestionSourceType, payload: bytes) -> ExtractedSource:

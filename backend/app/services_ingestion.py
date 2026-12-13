@@ -6,6 +6,7 @@ import hashlib
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -16,7 +17,7 @@ from app.ingestion.extractors import (
     MAX_EXTRACTED_CHARACTERS,
     MAX_SOURCE_BYTES,
     SourceExtractionError,
-    extract_source,
+    extract_source_isolated,
 )
 from app.ingestion.parser import (
     PARSER_VERSION,
@@ -36,11 +37,18 @@ from app.schemas.ingestion import (
     ParsedCourse,
     ParsingWarning,
     PastedTextRequest,
+    ReviewChange,
     WarningSeverity,
 )
 from app.services import Conflict, DomainError, ResourceNotFound
 
 logger = logging.getLogger("courseforge.ingestion")
+
+
+class SourceIntegrityError(DomainError):
+    status_code = 409
+    code = "source_integrity_error"
+
 
 _EXTENSION_TYPES = {
     ".txt": IngestionSourceType.TEXT,
@@ -71,9 +79,18 @@ _DYNAMIC_WARNING_CODES = {
 
 
 class IngestionService:
-    def __init__(self, session: Session, settings: Settings):
+    def __init__(
+        self,
+        session: Session,
+        settings: Settings,
+        extraction_limiter: BoundedSemaphore | None = None,
+    ):
         self.session = session
         self.store = IngestionSourceStore(settings.ingestion_root)
+        self.settings = settings
+        self.extraction_limiter = extraction_limiter or BoundedSemaphore(
+            settings.ingestion_processing_concurrency
+        )
 
     def create_text(self, request: PastedTextRequest) -> IngestionSummary:
         source_text = request.text
@@ -104,7 +121,13 @@ class IngestionService:
             raise DomainError("The source file could not be stored locally.") from exc
         source_hash = hashlib.sha256(payload).hexdigest()
         try:
-            extracted = extract_source(source_type, payload)
+            extracted = extract_source_isolated(
+                source_type,
+                payload,
+                timeout_seconds=self.settings.ingestion_processing_timeout_seconds,
+                memory_limit_mb=self.settings.ingestion_processing_memory_mb,
+                concurrency_limiter=self.extraction_limiter,
+            )
             source_text = extracted.text
             summary = self._create(
                 ingestion_id=ingestion_id,
@@ -154,6 +177,8 @@ class IngestionService:
             **self._summary(record).model_dump(),
             source_text=record.source_text,
             source_file_reference=record.source_file_reference,
+            source_curriculum=record.source_curriculum,
+            review_changes=record.review_changes,
         )
 
     def update_review(self, ingestion_id: UUID, request: CurriculumReview) -> IngestionDetail:
@@ -163,10 +188,17 @@ class IngestionService:
                 if record.status in {
                     IngestionStatus.CONFIRMED.value,
                     IngestionStatus.CANCELLED.value,
+                    IngestionStatus.FAILED.value,
                 }:
-                    raise Conflict("Confirmed or cancelled ingestions cannot be edited")
+                    raise Conflict(
+                        "This ingestion cannot be edited; use a new source for "
+                        "failed or completed records"
+                    )
                 _expected_revision(record, request.expected_revision)
-                curriculum = request.curriculum
+                curriculum = request.curriculum.model_copy(deep=True)
+                source_curriculum = ParsedCourse.model_validate(record.source_curriculum)
+                _retain_only_source_references(curriculum, source_curriculum)
+                changes = _build_review_changes(source_curriculum, curriculum, record.revision + 1)
                 static_warnings = [
                     item
                     for item in (ParsingWarning.model_validate(raw) for raw in record.warnings)
@@ -174,6 +206,7 @@ class IngestionService:
                 ]
                 warnings = static_warnings + validate_curriculum(curriculum)
                 record.curriculum = curriculum.model_dump(mode="json")
+                record.review_changes = [item.model_dump(mode="json") for item in changes]
                 record.warnings = [warning.model_dump(mode="json") for warning in warnings]
                 record.status = (
                     IngestionStatus.READY_FOR_CONFIRMATION.value
@@ -205,7 +238,7 @@ class IngestionService:
             if record.status != IngestionStatus.READY_FOR_CONFIRMATION.value:
                 raise Conflict("Review and save the curriculum before confirming it")
             course = Course(
-                title_zh=curriculum.title_zh.strip(),
+                title_zh=curriculum.title_zh,
                 title_en=curriculum.title_en,
                 description=curriculum.description,
                 positioning=curriculum.positioning,
@@ -244,7 +277,7 @@ class IngestionService:
             for parsed_project in curriculum.projects:
                 project = Project(
                     course_id=course.id,
-                    title_zh=parsed_project.title_zh.strip(),
+                    title_zh=parsed_project.title_zh,
                     description=parsed_project.description,
                     learning_objectives=list(parsed_project.objectives),
                     position=parsed_project.position,
@@ -270,7 +303,7 @@ class IngestionService:
                     self.session.add(
                         Task(
                             project_id=project.id,
-                            title_zh=parsed_task.title_zh.strip(),
+                            title_zh=parsed_task.title_zh,
                             description=description,
                             position=parsed_task.position,
                             teaching_hours=(
@@ -301,13 +334,18 @@ class IngestionService:
 
     def read_source_file(self, ingestion_id: UUID) -> bytes:
         record = self._get(ingestion_id)
-        if not record.source_file_reference:
-            raise Conflict("This ingestion has no original uploaded file")
         try:
-            return self.store.read(record.source_file_reference)
+            if record.source_file_reference:
+                source = self.store.read(record.source_file_reference)
+            else:
+                source = record.source_text.encode("utf-8")
         except (OSError, SourceStorageError) as exc:
             logger.error("source_storage_read_failed", extra={"ingestion_id": str(ingestion_id)})
             raise DomainError("The original source file is unavailable.") from exc
+        if hashlib.sha256(source).hexdigest() != record.source_sha256:
+            logger.error("source_integrity_mismatch", extra={"ingestion_id": str(ingestion_id)})
+            raise SourceIntegrityError("The original source failed its integrity check.")
+        return source
 
     def _create(
         self,
@@ -366,6 +404,8 @@ class IngestionService:
             source_file_reference=source_file_reference,
             parser_version=PARSER_VERSION,
             curriculum=curriculum.model_dump(mode="json"),
+            source_curriculum=curriculum.model_dump(mode="json"),
+            review_changes=[],
             warnings=[warning.model_dump(mode="json") for warning in warnings],
             status=status.value,
         )
@@ -392,6 +432,8 @@ class IngestionService:
             source_file_reference=source_file_reference,
             parser_version=PARSER_VERSION,
             curriculum=ParsedCourse().model_dump(mode="json"),
+            source_curriculum=ParsedCourse().model_dump(mode="json"),
+            review_changes=[],
             warnings=[warning.model_dump(mode="json")],
             status=IngestionStatus.FAILED.value,
         )
@@ -459,3 +501,67 @@ def _expected_revision(record: CourseIngestion, expected_revision: int) -> None:
 def _touch(record: CourseIngestion) -> None:
     record.revision += 1
     record.updated_at = datetime.now(UTC)
+
+
+def _retain_only_source_references(reviewed: ParsedCourse, source: ParsedCourse) -> None:
+    allowed = {
+        (reference.line_start, reference.line_end, reference.excerpt)
+        for reference in _all_source_references(source)
+    }
+    _filter_model_references(reviewed, allowed)
+
+
+def _all_source_references(course: ParsedCourse):
+    yield from course.source_references
+    for project in course.projects:
+        yield from project.source_references
+        for task in project.tasks:
+            yield from task.source_references
+
+
+def _filter_model_references(course: ParsedCourse, allowed: set[tuple[int, int, str]]) -> None:
+    def retain(items):
+        return [item for item in items if (item.line_start, item.line_end, item.excerpt) in allowed]
+
+    course.source_references = retain(course.source_references)
+    for project in course.projects:
+        project.source_references = retain(project.source_references)
+        for task in project.tasks:
+            task.source_references = retain(task.source_references)
+
+
+def _build_review_changes(
+    source: ParsedCourse, reviewed: ParsedCourse, revision: int
+) -> list[ReviewChange]:
+    original = source.model_dump(mode="json")
+    current = reviewed.model_dump(mode="json")
+    changes: list[ReviewChange] = []
+
+    def walk(before, after, path: str) -> None:
+        if len(changes) >= 2000:
+            return
+        if isinstance(before, dict) and isinstance(after, dict):
+            for key in sorted(set(before) | set(after)):
+                if key == "source_references":
+                    continue
+                child_path = f"{path}/{key}"
+                walk(before.get(key), after.get(key), child_path)
+            return
+        if isinstance(before, list) and isinstance(after, list):
+            for index in range(max(len(before), len(after))):
+                left = before[index] if index < len(before) else None
+                right = after[index] if index < len(after) else None
+                walk(left, right, f"{path}/{index}")
+            return
+        if before != after:
+            changes.append(
+                ReviewChange(
+                    path=path or "/",
+                    source_value=before,
+                    reviewed_value=after,
+                    revision=revision,
+                )
+            )
+
+    walk(original, current, "")
+    return changes

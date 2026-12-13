@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   confirmIngestion,
   createTextIngestion,
@@ -6,12 +6,18 @@ import {
   updateIngestionReview,
   uploadCourseSource,
 } from "../api";
-import type { IngestionDetail, ParsedCourse, ParsedProject } from "../api";
+import type {
+  IngestionDetail,
+  ParsedCourse,
+  ParsedProject,
+  ParsedTask,
+} from "../api";
 import type { HoursRequirement } from "../types";
 
 interface IngestionWorkspaceProps {
   onBack: () => void;
   onCreated: (courseId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const supportedFormats = ".txt, .md, .markdown, .json, .docx, .pdf";
@@ -19,6 +25,7 @@ const supportedFormats = ".txt, .md, .markdown, .json, .docx, .pdf";
 export function IngestionWorkspace({
   onBack,
   onCreated,
+  onDirtyChange,
 }: IngestionWorkspaceProps) {
   const [outline, setOutline] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -29,6 +36,28 @@ export function IngestionWorkspace({
   const [saved, setSaved] = useState(false);
   const [confirmedByUser, setConfirmedByUser] = useState(false);
   const [titleChanged, setTitleChanged] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [staleRevision, setStaleRevision] = useState(false);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [dirty]);
+
+  function markDirty() {
+    setDirty(true);
+    onDirtyChange?.(true);
+    setSaved(false);
+  }
 
   const taskCount = useMemo(
     () =>
@@ -45,7 +74,7 @@ export function IngestionWorkspace({
     if (!file && !outline.trim()) return;
     setBusy(true);
     setError(null);
-    setSaved(false);
+    setStaleRevision(false);
     try {
       const created = file
         ? await uploadCourseSource(file)
@@ -53,6 +82,9 @@ export function IngestionWorkspace({
       const detail = await getIngestion(created.id);
       setIngestion(detail);
       setCurriculum(detail.curriculum);
+      setDirty(false);
+      onDirtyChange?.(false);
+      setSaved(false);
       setTitleChanged(false);
       setConfirmedByUser(false);
     } catch (caught) {
@@ -79,13 +111,50 @@ export function IngestionWorkspace({
       setIngestion(updated);
       setCurriculum(updated.curriculum);
       setSaved(true);
+      setDirty(false);
+      onDirtyChange?.(false);
+      setStaleRevision(false);
     } catch (caught) {
+      setStaleRevision(
+        caught instanceof Error &&
+          caught.message.toLowerCase().includes("revision conflict"),
+      );
       setError(
         caught instanceof Error
           ? caught.message
           : "The review could not be saved.",
       );
       setSaved(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reloadLatestReview() {
+    if (!ingestion) return;
+    if (
+      dirty &&
+      !window.confirm(
+        "Reloading the latest review will discard your unsaved local edits. Continue?",
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      const latest = await getIngestion(ingestion.id);
+      setIngestion(latest);
+      setCurriculum(latest.curriculum);
+      setDirty(false);
+      onDirtyChange?.(false);
+      setSaved(latest.status === "ready_for_confirmation");
+      setStaleRevision(false);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "The latest review could not be loaded.",
+      );
     } finally {
       setBusy(false);
     }
@@ -98,8 +167,14 @@ export function IngestionWorkspace({
     setError(null);
     try {
       const result = await confirmIngestion(ingestion.id, ingestion.revision);
+      setDirty(false);
+      onDirtyChange?.(false);
       onCreated(result.course.id);
     } catch (caught) {
+      setStaleRevision(
+        caught instanceof Error &&
+          caught.message.toLowerCase().includes("revision conflict"),
+      );
       setError(
         caught instanceof Error
           ? caught.message
@@ -116,7 +191,7 @@ export function IngestionWorkspace({
     setCurriculum((current) =>
       current ? { ...current, [key]: value } : current,
     );
-    setSaved(false);
+    markDirty();
   }
 
   function updateProject(index: number, values: Partial<ParsedProject>) {
@@ -129,7 +204,7 @@ export function IngestionWorkspace({
         ),
       };
     });
-    setSaved(false);
+    markDirty();
   }
 
   function moveProject(index: number, offset: -1 | 1) {
@@ -150,7 +225,7 @@ export function IngestionWorkspace({
         })),
       };
     });
-    setSaved(false);
+    markDirty();
   }
 
   function updateTask(
@@ -176,7 +251,7 @@ export function IngestionWorkspace({
         ),
       };
     });
-    setSaved(false);
+    markDirty();
   }
 
   function moveTask(projectIndex: number, taskIndex: number, offset: -1 | 1) {
@@ -203,7 +278,7 @@ export function IngestionWorkspace({
         ),
       };
     });
-    setSaved(false);
+    markDirty();
   }
 
   function addProject() {
@@ -227,7 +302,91 @@ export function IngestionWorkspace({
         ],
       };
     });
-    setSaved(false);
+    markDirty();
+  }
+
+  function removeProject(index: number) {
+    const project = curriculum?.projects[index];
+    if (!project) return;
+    if (
+      project.tasks.length > 0 &&
+      !window.confirm(
+        `Remove this project and its ${project.tasks.length} draft task(s)? This only changes the unconfirmed draft.`,
+      )
+    ) {
+      return;
+    }
+    setCurriculum((current) =>
+      current
+        ? {
+            ...current,
+            projects: current.projects
+              .filter((_, itemIndex) => itemIndex !== index)
+              .map((item, position) => ({
+                ...item,
+                position,
+                tasks: item.tasks.map((task, taskPosition) => ({
+                  ...task,
+                  position: taskPosition,
+                })),
+              })),
+          }
+        : current,
+    );
+    markDirty();
+  }
+
+  function removeTask(projectIndex: number, taskIndex: number) {
+    setCurriculum((current) =>
+      current
+        ? {
+            ...current,
+            projects: current.projects.map((project, index) =>
+              index === projectIndex
+                ? {
+                    ...project,
+                    tasks: project.tasks
+                      .filter((_, itemIndex) => itemIndex !== taskIndex)
+                      .map((task, position) => ({ ...task, position })),
+                  }
+                : project,
+            ),
+          }
+        : current,
+    );
+    markDirty();
+  }
+
+  function moveTaskToProject(
+    fromProjectIndex: number,
+    taskIndex: number,
+    toProjectIndex: number,
+  ) {
+    if (fromProjectIndex === toProjectIndex) return;
+    setCurriculum((current) => {
+      if (!current) return current;
+      const projects = current.projects.map((project) => ({
+        ...project,
+        tasks: [...project.tasks],
+      }));
+      const source = projects[fromProjectIndex];
+      const target = projects[toProjectIndex];
+      if (!source || !target || !source.tasks[taskIndex]) return current;
+      const [task] = source.tasks.splice(taskIndex, 1);
+      target.tasks.push(task);
+      return {
+        ...current,
+        projects: projects.map((project, position) => ({
+          ...project,
+          position,
+          tasks: project.tasks.map((item, taskPosition) => ({
+            ...item,
+            position: taskPosition,
+          })),
+        })),
+      };
+    });
+    markDirty();
   }
 
   function addTask(projectIndex: number) {
@@ -257,14 +416,33 @@ export function IngestionWorkspace({
         ),
       };
     });
-    setSaved(false);
+    markDirty();
   }
 
   function returnToSource() {
+    if (
+      dirty &&
+      !window.confirm("Replace this source and discard unsaved review edits?")
+    )
+      return;
     setIngestion(null);
     setCurriculum(null);
     setError(null);
     setSaved(false);
+    setDirty(false);
+    onDirtyChange?.(false);
+    setStaleRevision(false);
+  }
+
+  function leaveImporter() {
+    if (
+      dirty &&
+      !window.confirm("Leave this importer and discard unsaved changes?")
+    )
+      return;
+    setDirty(false);
+    onDirtyChange?.(false);
+    onBack();
   }
 
   if (!ingestion || !curriculum) {
@@ -273,7 +451,7 @@ export function IngestionWorkspace({
         className="ingestion-workspace"
         aria-labelledby="ingestion-title"
       >
-        <button className="back-link" onClick={onBack}>
+        <button className="back-link" onClick={leaveImporter}>
           ← Courses
         </button>
         <div className="page-heading ingestion-heading">
@@ -304,6 +482,7 @@ export function IngestionWorkspace({
               onChange={(event) => {
                 setOutline(event.target.value);
                 if (event.target.value) setFile(null);
+                markDirty();
               }}
               placeholder="Paste the original course outline, including project and task headings."
             />
@@ -323,6 +502,7 @@ export function IngestionWorkspace({
                   const selected = event.target.files?.[0] ?? null;
                   setFile(selected);
                   if (selected) setOutline("");
+                  markDirty();
                 }}
               />
               <small>
@@ -339,7 +519,11 @@ export function IngestionWorkspace({
             </p>
           )}
           <div className="form-actions">
-            <button className="quiet-button" type="button" onClick={onBack}>
+            <button
+              className="quiet-button"
+              type="button"
+              onClick={leaveImporter}
+            >
               Cancel
             </button>
             <button
@@ -360,7 +544,9 @@ export function IngestionWorkspace({
   }
 
   const editable =
-    ingestion.status !== "confirmed" && ingestion.status !== "cancelled";
+    ingestion.status !== "confirmed" &&
+    ingestion.status !== "cancelled" &&
+    ingestion.status !== "failed";
   return (
     <section className="ingestion-workspace" aria-labelledby="ingestion-title">
       <button className="back-link" onClick={returnToSource}>
@@ -400,6 +586,27 @@ export function IngestionWorkspace({
       {error && (
         <div className="inline-error" role="alert">
           {error}
+        </div>
+      )}
+      {staleRevision && (
+        <div className="inline-error" role="alert">
+          The saved draft changed elsewhere. Your local edits are still here.
+          <button
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => void reloadLatestReview()}
+          >
+            Load latest draft
+          </button>
+        </div>
+      )}
+      {ingestion.status === "failed" && (
+        <div className="inline-error" role="status">
+          This source could not be parsed and cannot be manually promoted.
+          Choose a replacement source to create a new review draft.
+          <button className="quiet-button" onClick={returnToSource}>
+            Choose replacement source
+          </button>
         </div>
       )}
       {ingestion.warnings.length > 0 && (
@@ -449,9 +656,18 @@ export function IngestionWorkspace({
                 />
                 {titleChanged && (
                   <small className="edited-note">
-                    Edited by reviewer · original retained in source.
+                    Edited by reviewer. Original source title:{" "}
+                    {JSON.stringify(ingestion.source_curriculum.title_zh)}
                   </small>
                 )}
+                {!titleChanged &&
+                  ingestion.source_curriculum.title_zh !==
+                    curriculum.title_zh && (
+                    <small className="edited-note">
+                      Source title:{" "}
+                      {JSON.stringify(ingestion.source_curriculum.title_zh)}
+                    </small>
+                  )}
               </label>
               <label className="field field-wide">
                 English subtitle <span className="optional">optional</span>
@@ -669,6 +885,21 @@ export function IngestionWorkspace({
                       }
                     />
                   </label>
+                  <small className="source-title-note">
+                    Source title:{" "}
+                    {JSON.stringify(
+                      sourceProjectFor(ingestion, project, projectIndex)
+                        ?.title_zh ?? null,
+                    )}
+                  </small>
+                  <button
+                    type="button"
+                    className="row-archive"
+                    disabled={!editable}
+                    onClick={() => removeProject(projectIndex)}
+                  >
+                    Remove project
+                  </button>
                   <label className="field">
                     Project description
                     <textarea
@@ -752,6 +983,42 @@ export function IngestionWorkspace({
                             }
                           />
                         </label>
+                        <small className="source-title-note">
+                          Source title:{" "}
+                          {JSON.stringify(
+                            sourceTaskFor(
+                              ingestion,
+                              project,
+                              task,
+                              projectIndex,
+                              taskIndex,
+                            )?.title_zh ?? null,
+                          )}
+                        </small>
+                        <label className="field ingestion-move-task">
+                          Move task to project
+                          <select
+                            aria-label={`Move task ${taskIndex + 1} to project`}
+                            value={projectIndex}
+                            disabled={
+                              !editable || curriculum.projects.length < 2
+                            }
+                            onChange={(event) =>
+                              moveTaskToProject(
+                                projectIndex,
+                                taskIndex,
+                                Number(event.target.value),
+                              )
+                            }
+                          >
+                            {curriculum.projects.map((target, targetIndex) => (
+                              <option value={targetIndex} key={targetIndex}>
+                                {targetIndex + 1}.{" "}
+                                {target.title_zh || "Untitled project"}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <label className="field">
                           Task description
                           <textarea
@@ -813,6 +1080,14 @@ export function IngestionWorkspace({
                             {task.requirements.join("; ")}
                           </small>
                         )}
+                        <button
+                          type="button"
+                          className="row-archive"
+                          disabled={!editable}
+                          onClick={() => removeTask(projectIndex, taskIndex)}
+                        >
+                          Remove task
+                        </button>
                       </li>
                     ))}
                   </ol>
@@ -852,6 +1127,24 @@ export function IngestionWorkspace({
                 "No selectable text was extracted. You can enter a corrected curriculum above."}
             </pre>
           </details>
+          {ingestion.review_changes.length > 0 && (
+            <details className="ingestion-review-changes">
+              <summary>
+                Source-to-review corrections ({ingestion.review_changes.length})
+              </summary>
+              <ul>
+                {ingestion.review_changes.map((change, index) => (
+                  <li key={`${change.revision}-${change.path}-${index}`}>
+                    <code>{change.path}</code>
+                    <span>
+                      {JSON.stringify(change.source_value)} →{" "}
+                      {JSON.stringify(change.reviewed_value)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </aside>
       </div>
 
@@ -1009,5 +1302,75 @@ function TextListField({
       />
       <small>One value per line; source order is preserved.</small>
     </label>
+  );
+}
+
+function sameSourceReference(
+  left: ParsedProject["source_references"],
+  right: ParsedProject["source_references"],
+): boolean {
+  return left.some((candidate) =>
+    right.some(
+      (reference) =>
+        candidate.line_start === reference.line_start &&
+        candidate.line_end === reference.line_end &&
+        candidate.excerpt === reference.excerpt,
+    ),
+  );
+}
+
+function sourceProjectFor(
+  ingestion: IngestionDetail,
+  project: ParsedProject,
+  index: number,
+): ParsedProject | undefined {
+  return (
+    ingestion.source_curriculum.projects.find(
+      (source) =>
+        source.source_references.length > 0 &&
+        sameSourceReference(
+          source.source_references,
+          project.source_references,
+        ),
+    ) ??
+    ingestion.source_curriculum.projects.find(
+      (source) =>
+        project.original_number !== null &&
+        source.original_number === project.original_number,
+    ) ??
+    ingestion.source_curriculum.projects[index]
+  );
+}
+
+function sourceTaskFor(
+  ingestion: IngestionDetail,
+  project: ParsedProject,
+  task: ParsedTask,
+  projectIndex: number,
+  taskIndex: number,
+): ParsedTask | undefined {
+  const allSourceTasks = ingestion.source_curriculum.projects.flatMap(
+    (sourceProject) => sourceProject.tasks,
+  );
+  const byReference = allSourceTasks.find(
+    (source) =>
+      source.source_references.length > 0 &&
+      sameSourceReference(source.source_references, task.source_references),
+  );
+  if (byReference) return byReference;
+  const sourceProject = sourceProjectFor(ingestion, project, projectIndex);
+  if (!sourceProject) return undefined;
+  return (
+    sourceProject.tasks.find(
+      (source) =>
+        source.source_references.length > 0 &&
+        sameSourceReference(source.source_references, task.source_references),
+    ) ??
+    sourceProject.tasks.find(
+      (source) =>
+        task.original_number !== null &&
+        source.original_number === task.original_number,
+    ) ??
+    sourceProject.tasks[taskIndex]
   );
 }

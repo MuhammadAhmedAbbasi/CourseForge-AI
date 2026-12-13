@@ -418,14 +418,71 @@ def test_ingestion_review_confirmation_is_atomic_idempotent_and_persistent(postg
     detail = client.get(f"/api/v1/ingestions/{draft['id']}")
     assert detail.status_code == 200
     assert detail.json()["source_text"] == source
+    source_download = client.get(f"/api/v1/ingestions/{draft['id']}/source")
+    assert source_download.status_code == 200
+    assert source_download.content == source.encode("utf-8")
     curriculum = detail.json()["curriculum"]
+    source_references = (
+        curriculum["source_references"]
+        + [
+            reference
+            for project in curriculum["projects"]
+            for reference in project["source_references"]
+        ]
+        + [
+            reference
+            for project in curriculum["projects"]
+            for task in project["tasks"]
+            for reference in task["source_references"]
+        ]
+    )
+    assert source_references, "the parser should provide provenance for this source"
+    source_top_level_references = list(curriculum["source_references"])
+    source_title = curriculum["title_zh"]
+    reviewed_title = f"  {source_title}\u3000\uff08USB/OpenCV\uff09  "
+    reviewed_project_title = "  \u4e00\u4f53\u5316\u5de5\u4e1a\u89c6\u89c9\uff1aProject A/B  "
+    reviewed_task_title = "  \u4efb\u52a1\u4e00\uff08OpenCV\uff09  "
+    curriculum["title_zh"] = reviewed_title
     curriculum["description"] = "Reviewed integrated course"
+    curriculum["source_references"].append(
+        {"line_start": 9000, "line_end": 9000, "excerpt": "fabricated source"}
+    )
+    curriculum["projects"][0]["title_zh"] = reviewed_project_title
+    curriculum["projects"][0]["tasks"][0]["title_zh"] = reviewed_task_title
     reviewed = client.patch(
         f"/api/v1/ingestions/{draft['id']}/review",
         json={"expected_revision": draft["revision"], "curriculum": curriculum},
     )
     assert reviewed.status_code == 200, reviewed.text
     assert reviewed.json()["status"] == "ready_for_confirmation"
+    assert all(
+        reference["line_start"] < 9000
+        for reference in reviewed.json()["curriculum"]["source_references"]
+    )
+    reviewed_source_references = reviewed.json()["curriculum"]["source_references"]
+    assert reviewed_source_references == source_top_level_references
+    reviewed_all_references = (
+        reviewed.json()["curriculum"]["source_references"]
+        + [
+            reference
+            for project in reviewed.json()["curriculum"]["projects"]
+            for reference in project["source_references"]
+        ]
+        + [
+            reference
+            for project in reviewed.json()["curriculum"]["projects"]
+            for task in project["tasks"]
+            for reference in task["source_references"]
+        ]
+    )
+    assert reviewed_all_references == source_references
+    assert reviewed.json()["source_curriculum"]["title_zh"] == source_title
+    assert any(
+        change["path"] == "/title_zh"
+        and change["source_value"] == source_title
+        and change["reviewed_value"] == reviewed_title
+        for change in reviewed.json()["review_changes"]
+    )
     stale = client.patch(
         f"/api/v1/ingestions/{draft['id']}/review",
         json={"expected_revision": draft["revision"], "curriculum": curriculum},
@@ -440,7 +497,7 @@ def test_ingestion_review_confirmation_is_atomic_idempotent_and_persistent(postg
     result = confirmed.json()
     course_id = result["course"]["id"]
     assert result["already_confirmed"] is False
-    assert result["course"]["title_zh"] == draft["curriculum"]["title_zh"]
+    assert result["course"]["title_zh"] == reviewed_title
     assert result["course"]["original_outline"] == source
 
     curriculum_response = client.get(f"/api/v1/courses/{course_id}/curriculum")
@@ -448,6 +505,8 @@ def test_ingestion_review_confirmation_is_atomic_idempotent_and_persistent(postg
     persisted = curriculum_response.json()
     assert len(persisted["projects"]) == 1
     assert len(persisted["projects"][0]["tasks"]) == 2
+    assert persisted["projects"][0]["title_zh"] == reviewed_project_title
+    assert persisted["projects"][0]["tasks"][0]["title_zh"] == reviewed_task_title
     assert [task["position"] for task in persisted["projects"][0]["tasks"]] == [0, 1]
     assert all(task["teaching_hours"] is None for task in persisted["projects"][0]["tasks"])
     assert persisted["course"]["total_teaching_hours"] == "64.00"
@@ -496,6 +555,18 @@ def test_ingestion_upload_preserves_original_file_and_rejects_unsafe_names(postg
     downloaded = client.get(f"/api/v1/ingestions/{record['id']}/source")
     assert downloaded.status_code == 200
     assert downloaded.content == payload
+    detail = client.get(f"/api/v1/ingestions/{record['id']}").json()
+    source_path = client.app.state.settings.ingestion_root / detail["source_file_reference"]
+    recorded_hash = record["source_sha256"]
+    source_path.write_bytes(payload + b"altered")
+    corrupted = client.get(f"/api/v1/ingestions/{record['id']}/source")
+    assert corrupted.status_code == 409
+    assert corrupted.json()["error"]["code"] == "source_integrity_error"
+    assert client.get(f"/api/v1/ingestions/{record['id']}").json()["source_sha256"] == recorded_hash
+    source_path.unlink()
+    missing = client.get(f"/api/v1/ingestions/{record['id']}/source")
+    assert missing.status_code == 400
+    assert "ingestion_sources" not in missing.text
     unsupported = client.post(
         "/api/v1/ingestions/file",
         params={"filename": "bad.doc"},
@@ -567,6 +638,117 @@ def test_ingestion_confirmation_rolls_back_course_when_task_insert_fails(
     )
     session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": draft["id"]})
     session.commit()
+
+
+def test_concurrent_ingestion_confirmation_returns_one_course(postgres_client):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy import text
+
+    client, session = postgres_client
+    created = client.post(
+        "/api/v1/ingestions/text",
+        json={
+            "text": "\u8bfe\u7a0b\u540d\u79f0:\u5e76\u53d1\u8bfe\u7a0b\n\u9879\u76ee1:\u9879\u76ee\n\u4efb\u52a11:\u4efb\u52a1"
+        },
+    )
+    assert created.status_code == 201
+    draft = created.json()
+    reviewed = client.patch(
+        f"/api/v1/ingestions/{draft['id']}/review",
+        json={"expected_revision": draft["revision"], "curriculum": draft["curriculum"]},
+    )
+    assert reviewed.status_code == 200
+    barrier = Barrier(2)
+
+    def confirm():
+        barrier.wait(timeout=5)
+        return client.post(
+            f"/api/v1/ingestions/{draft['id']}/confirm",
+            json={"expected_revision": reviewed.json()["revision"]},
+        )
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: confirm(), range(2)))
+        assert sorted(response.status_code for response in responses) == [200, 201]
+        assert len({response.json()["course"]["id"] for response in responses}) == 1
+        assert sum(response.json()["already_confirmed"] for response in responses) == 1
+    finally:
+        course_id = responses[0].json()["course"]["id"]
+        session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": draft["id"]})
+        cleanup_course(session, course_id)
+
+
+def test_failed_extraction_cannot_be_promoted_by_review_or_confirmation(postgres_client):
+    client, session = postgres_client
+    failed = client.post(
+        "/api/v1/ingestions/file",
+        params={"filename": "corrupt.docx"},
+        content=b"not a docx archive",
+    )
+    assert failed.status_code == 201
+    draft = failed.json()
+    assert draft["status"] == "failed"
+    review = client.patch(
+        f"/api/v1/ingestions/{draft['id']}/review",
+        json={"expected_revision": draft["revision"], "curriculum": draft["curriculum"]},
+    )
+    assert review.status_code == 409
+    confirm = client.post(
+        f"/api/v1/ingestions/{draft['id']}/confirm",
+        json={"expected_revision": draft["revision"]},
+    )
+    assert confirm.status_code == 409
+    from sqlalchemy import text
+
+    session.execute(text("DELETE FROM course_ingestions WHERE id = :id"), {"id": draft["id"]})
+    session.commit()
+
+
+def test_health_stays_responsive_while_upload_extraction_is_in_progress(
+    postgres_client, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import app.services_ingestion as ingestion_module
+    from app.ingestion.extractors import ExtractedSource
+
+    client, session = postgres_client
+    extraction_started = Event()
+    release_extraction = Event()
+
+    def delayed_extraction(source_type, payload, **kwargs):
+        extraction_started.set()
+        assert release_extraction.wait(timeout=5)
+        return ExtractedSource(
+            source_type, "\u8bfe\u7a0b\n\u9879\u76ee1:\u9879\u76ee\n\u4efb\u52a11:\u4efb\u52a1"
+        )
+
+    monkeypatch.setattr(ingestion_module, "extract_source_isolated", delayed_extraction)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            upload = pool.submit(
+                client.post,
+                "/api/v1/ingestions/file?filename=course.txt",
+                content=b"course outline",
+                headers={"Content-Type": "text/plain"},
+            )
+            assert extraction_started.wait(timeout=5)
+            assert client.get("/api/v1/health").status_code == 200
+            release_extraction.set()
+            response = upload.result(timeout=5)
+        assert response.status_code == 201
+    finally:
+        release_extraction.set()
+        from sqlalchemy import text
+
+        session.execute(
+            text("DELETE FROM course_ingestions WHERE original_filename = 'course.txt'")
+        )
+        session.commit()
 
 
 def test_demonstration_ingestion_persists_seven_projects_and_twenty_two_tasks(postgres_client):

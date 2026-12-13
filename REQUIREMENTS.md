@@ -133,6 +133,31 @@ Do not implement Ollama integration/gateway, LLM parsing, LangGraph, agents, cou
 repository imports, artifact registry, RAG, Word generation, dependency graphs,
 generated code execution, Docker task execution, or autonomous scheduling.
 
+## CF-003-R1 corrections
+
+1. Persist titles exactly as reviewed, including leading/trailing meaningful
+   whitespace, full-width punctuation, and mixed-language characters. JSON titles
+   remain byte-for-character equivalent at the decoded Unicode string level.
+2. Keep original parsed curriculum immutable and record field-level source-to-review
+   corrections. Review APIs cannot fabricate source references.
+3. Run uploaded document extraction in bounded child processes with a configurable
+   wall timeout, bounded concurrency, POSIX CPU/address-space limits where available,
+   socket APIs disabled, and safe timeout/worker-failure outcomes. Document operating-
+   system resource isolation limits accurately.
+4. Move synchronous ingestion extraction, parsing, and DB service work off the async
+   event loop. Each worker operation owns and closes its own SQLAlchemy session.
+5. Verify SHA-256 before returning uploaded bytes or pasted text. Integrity mismatch
+   returns a safe error and leaves the original recorded digest unchanged.
+6. Clean incomplete temporary files and roll back a published file if storage
+   publication fails. DB failures remove the just-created upload where possible.
+   Confirmed/cancelled source files remain untouched; orphan cleanup is report-only.
+7. Failed extraction drafts cannot be promoted to successful reviews. Use a new source
+   draft for recovery. Confirmed review state is immutable and confirmation retries
+   remain safe under concurrent requests.
+8. Draft review can add/remove/reorder projects and tasks and move tasks between
+   projects; recalculate zero-based positions, ask before removing a nonempty project,
+   and warn before discarding unsaved edits. Existing courses remain untouched.
+
 ## Working plan
 
 Inspect ? implement contracts and architecture ? add persistence/API/UI ? verify on

@@ -1,5 +1,8 @@
 import io
 import zipfile
+from pathlib import Path
+from threading import BoundedSemaphore
+from uuid import uuid4
 
 import pytest
 from app.ingestion.extractors import (
@@ -7,6 +10,7 @@ from app.ingestion.extractors import (
     MAX_SOURCE_BYTES,
     SourceExtractionError,
     extract_source,
+    extract_source_isolated,
 )
 from app.ingestion.parser import parse_json_outline
 from app.ingestion.storage import IngestionSourceStore, SourceStorageError
@@ -114,15 +118,108 @@ def test_rejects_oversized_input_and_docx_expansion():
     assert caught.value.code == "extracted_text_too_large"
 
 
+def test_isolated_worker_handles_timeout_and_bounded_concurrency():
+    limiter = BoundedSemaphore(1)
+    result = extract_source_isolated(
+        IngestionSourceType.TEXT,
+        b"offline text",
+        timeout_seconds=10,
+        memory_limit_mb=512,
+        concurrency_limiter=limiter,
+    )
+    assert result.text == "offline text"
+
+    assert limiter.acquire(blocking=False)
+    try:
+        with pytest.raises(SourceExtractionError) as caught:
+            extract_source_isolated(
+                IngestionSourceType.TEXT,
+                b"queued text",
+                timeout_seconds=0.01,
+                memory_limit_mb=512,
+                concurrency_limiter=limiter,
+            )
+        assert caught.value.code == "extraction_capacity_timeout"
+    finally:
+        limiter.release()
+
+    with pytest.raises(SourceExtractionError) as caught:
+        extract_source_isolated(
+            IngestionSourceType.TEXT,
+            b"timeout test",
+            timeout_seconds=0.000001,
+            memory_limit_mb=512,
+            concurrency_limiter=BoundedSemaphore(1),
+        )
+    assert caught.value.code == "extraction_timeout"
+
+    with pytest.raises(SourceExtractionError) as caught:
+        extract_source_isolated(
+            IngestionSourceType.TEXT,
+            b"x" * (MAX_SOURCE_BYTES + 1),
+            timeout_seconds=1,
+            memory_limit_mb=128,
+            concurrency_limiter=BoundedSemaphore(1),
+        )
+    assert caught.value.code == "source_too_large"
+
+
+def test_isolated_extraction_enforces_timeout_capacity_and_resource_errors():
+    limiter = BoundedSemaphore(1)
+    result = extract_source_isolated(
+        IngestionSourceType.TEXT,
+        b"local source",
+        timeout_seconds=10,
+        memory_limit_mb=512,
+        concurrency_limiter=limiter,
+    )
+    assert result.text == "local source"
+
+    limiter.acquire()
+    try:
+        with pytest.raises(SourceExtractionError) as caught:
+            extract_source_isolated(
+                IngestionSourceType.TEXT,
+                b"source",
+                timeout_seconds=0.01,
+                memory_limit_mb=512,
+                concurrency_limiter=limiter,
+            )
+        assert caught.value.code == "extraction_capacity_timeout"
+    finally:
+        limiter.release()
+
+    with pytest.raises(SourceExtractionError) as caught:
+        extract_source_isolated(
+            IngestionSourceType.TEXT,
+            b"x" * (MAX_SOURCE_BYTES + 1),
+            timeout_seconds=1,
+            memory_limit_mb=128,
+            concurrency_limiter=BoundedSemaphore(1),
+        )
+    assert caught.value.code == "source_too_large"
+
+    with pytest.raises(SourceExtractionError) as caught:
+        extract_source_isolated(
+            IngestionSourceType.TEXT,
+            b"source",
+            timeout_seconds=0.000001,
+            memory_limit_mb=512,
+            concurrency_limiter=BoundedSemaphore(1),
+        )
+    assert caught.value.code == "extraction_timeout"
+
+
 def test_storage_ignores_filename_and_rejects_path_and_symlink_escape(tmp_path):
     store = IngestionSourceStore(tmp_path / "ingestions")
-    from uuid import uuid4
 
     ingestion_id = uuid4()
     reference = store.write(ingestion_id, ".txt", b"course")
     assert store.read(reference) == b"course"
     with pytest.raises(SourceStorageError):
         store.read("../../outside.txt")
+    with pytest.raises(SourceStorageError):
+        store.read("aa/../outside.txt")
 
     outside = tmp_path / "outside.txt"
     outside.write_bytes(b"private")
@@ -132,3 +229,36 @@ def test_storage_ignores_filename_and_rejects_path_and_symlink_escape(tmp_path):
     with pytest.raises(SourceStorageError):
         store.read(reference)
     assert outside.read_bytes() == b"private"
+
+
+def test_interrupted_storage_write_removes_temporary_file(tmp_path, monkeypatch):
+    store = IngestionSourceStore(tmp_path / "ingestions")
+    original_open = Path.open
+
+    def fail_temp_open(path, *args, **kwargs):
+        if path.name.endswith(".tmp"):
+            raise OSError("simulated interrupted write")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_temp_open)
+    with pytest.raises(SourceStorageError):
+        store.write(uuid4(), ".txt", b"source")
+    assert list((tmp_path / "ingestions").rglob("*.tmp")) == []
+    assert list((tmp_path / "ingestions").rglob("*.txt")) == []
+
+
+def test_storage_write_failure_removes_incomplete_temporary_file(tmp_path, monkeypatch):
+    store = IngestionSourceStore(tmp_path / "ingestions")
+    original_open = Path.open
+
+    def fail_temp_open(path, *args, **kwargs):
+        if path.name.endswith(".tmp"):
+            raise OSError("simulated interrupted write")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_temp_open)
+    with pytest.raises(SourceStorageError):
+        store.write(uuid4(), ".txt", b"source")
+    monkeypatch.setattr(Path, "open", original_open)
+    assert list((tmp_path / "ingestions").rglob("*.tmp")) == []
+    assert list((tmp_path / "ingestions").rglob("*.txt")) == []

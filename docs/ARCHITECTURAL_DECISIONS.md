@@ -157,3 +157,23 @@ stores original upload bytes. DOCX expansion, PDF pages, request bytes, and extr
 text are bounded. OCR, semantic LLM parsing, retention cleanup, and an artifact
 registry remain future work. Confirmation is idempotent and transactionally creates
 the relational curriculum and initial technical context.
+
+## ADR-013: bounded local extraction and immutable review provenance
+
+**Decision:** Run untrusted document extraction in a bounded local subprocess, keep
+database sessions owned by their worker threads, verify original source checksums on
+retrieval, and retain immutable parsed curriculum alongside revisioned review
+changes.
+
+**Rationale:** Request-size and format limits alone do not bound parsing time or
+resource use, while editable review data must remain distinguishable from source-
+derived values. Extraction and synchronous database work must not block the API event
+loop.
+
+**Consequence:** Processing timeout and concurrency are configurable. POSIX workers
+also receive CPU and address-space limits; Windows currently provides timeout and
+concurrency bounds without hard per-process CPU/memory enforcement. Python socket APIs
+are blocked, but the worker is not a kernel sandbox. Timed-out workers are terminated.
+Source integrity failures do not replace the recorded digest. Temporary/orphan files
+are left for explicit operator inspection; confirmed and cancelled sources are not
+automatically removed. See the API and offline architecture contracts.

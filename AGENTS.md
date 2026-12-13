@@ -11,6 +11,7 @@
 - Normal application use must work fully offline. No cloud inference/database/vector store/embeddings/telemetry or external fallback; only configured local or explicitly approved private-LAN Ollama endpoints are allowed for future inference. See docs/OFFLINE_ARCHITECTURE.md.
 - Do not hardcode private LAN addresses, install Ollama, download models, or assume AMD acceleration works. Never expose Ollama publicly.
 - Course parsing/extraction must remain deterministic and local until a separately reviewed local Ollama gateway exists. Every parsed curriculum requires human review before atomic course creation. Preserve source provenance and never fabricate course content.
+- Document extraction runs in a timed, memory-limited child process where supported, with bounded concurrency, socket APIs disabled, checksum verification, and no shared SQLAlchemy sessions across threads/processes. Confirmed review snapshots are immutable; failures require a replacement source.
 - COURSE_DEVELOPMENT_RULES.md was absent at initialization. If added, read and preserve it.
 
 ## Development

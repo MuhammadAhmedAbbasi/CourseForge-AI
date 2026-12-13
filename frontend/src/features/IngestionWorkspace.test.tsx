@@ -88,6 +88,8 @@ const detail: IngestionDetail = {
     },
   ],
   curriculum,
+  source_curriculum: curriculum,
+  review_changes: [],
   course_id: null,
   source_text: "工业视觉课程\n项目一：项目一\n任务一：任务一",
   source_file_reference: null,
@@ -167,5 +169,66 @@ describe("IngestionWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Analyze outline" }));
     expect(await screen.findByText("Official requirements")).toBeTruthy();
     expect(uploadCourseSource).toHaveBeenCalledWith(file);
+  });
+
+  it("keeps conflicting local edits until the reviewer explicitly reloads", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(updateIngestionReview).mockRejectedValueOnce(
+      new Error("Revision conflict: current revision is newer"),
+    );
+    const latest = {
+      ...detail,
+      revision: 2,
+      curriculum: { ...curriculum, title_zh: "Newer title" },
+    };
+    vi.mocked(getIngestion)
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValueOnce(latest);
+    render(<IngestionWorkspace onBack={vi.fn()} onCreated={vi.fn()} />);
+    await user.type(screen.getByLabelText("Course outline"), "Course");
+    await user.click(screen.getByRole("button", { name: "Analyze outline" }));
+    const title = screen.getByDisplayValue(curriculum.title_zh!);
+    await user.clear(title);
+    await user.type(title, "My unsaved title");
+    await user.click(screen.getByRole("button", { name: "Save review" }));
+    expect(await screen.findByText(/local edits are still here/i)).toBeTruthy();
+    expect(screen.getByDisplayValue("My unsaved title")).toHaveProperty(
+      "value",
+      "My unsaved title",
+    );
+    await user.click(screen.getByRole("button", { name: "Load latest draft" }));
+    expect(await screen.findByDisplayValue("Newer title")).toBeTruthy();
+  });
+
+  it("reorders and removes draft tasks and projects with positional recounting", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<IngestionWorkspace onBack={vi.fn()} onCreated={vi.fn()} />);
+    await user.type(screen.getByLabelText("Course outline"), "Course");
+    await user.click(screen.getByRole("button", { name: "Analyze outline" }));
+    expect(
+      document.querySelector(".ingestion-confirm-panel > div > p:not(.eyebrow)")
+        ?.textContent,
+    ).toContain("1 projects and 1 tasks");
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    await user.click(screen.getAllByRole("button", { name: "Add task" })[1]);
+    expect(
+      document.querySelector(".ingestion-confirm-panel > div > p:not(.eyebrow)")
+        ?.textContent,
+    ).toContain("2 projects and 2 tasks");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "Move task 1 to project" })[0],
+      "1",
+    );
+    expect(
+      document.querySelector(".ingestion-confirm-panel > div > p:not(.eyebrow)")
+        ?.textContent,
+    ).toContain("2 projects and 2 tasks");
+    const removeButtons = screen.getAllByRole("button", {
+      name: "Remove project",
+    });
+    await user.click(removeButtons[1]);
+    expect(window.confirm).toHaveBeenCalled();
   });
 });

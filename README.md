@@ -15,6 +15,12 @@ Course ingestion supports pasted text, UTF-8 TXT, Markdown, structured JSON, DOC
 and text-based PDF. It preserves the original source and checksum, produces a
 revision-guarded review draft, and creates the course only after explicit confirmation.
 See [the ingestion API and security contract](docs/API_CONTRACTS.md#offline-course-ingestion).
+Document extraction runs in a local subprocess with configurable timeout, memory
+budget, and concurrency (`CF_INGESTION_PROCESSING_*`). On POSIX systems the worker
+also applies CPU/address-space limits; Windows currently enforces timeout and
+concurrency but has no hard per-process memory/CPU limit. Source retrieval verifies
+the recorded SHA-256, and review corrections remain separately recorded from the
+original parsed curriculum.
 
 ## Local development
 

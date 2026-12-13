@@ -36,13 +36,26 @@ does not authenticate API callers. Do not bind the API or reverse proxy to a LAN
 public interface until authentication and authorization are implemented.
 
 Course ingestion is a local deterministic pipeline. Source bytes are bounded and
-stored in a dedicated ingestion volume, text is extracted without network access,
-and a versioned parser produces a human-editable JSONB draft. Confirmation uses one
+stored in a dedicated ingestion volume. Untrusted DOCX/PDF/TXT/Markdown/JSON bytes
+are read by a local subprocess with configurable wall timeout, bounded concurrency,
+and POSIX CPU/address-space limits where the host supports them. Python socket APIs
+are disabled before parser libraries load. FastAPI awaits DB/parsing operations in a
+bounded worker thread, and each operation creates and closes its own SQLAlchemy
+session in that thread. A versioned parser produces a human-editable JSONB draft.
+Confirmation uses one
 PostgreSQL transaction for the course, ordered projects/tasks, initial technical
 context, and resulting course reference. There is no LLM, OCR, or external parser
 dependency in this milestone. Original bytes remain owned by the ingestion record's
 local storage lifecycle; cancelling does not delete them, and no retention sweeper
 currently removes them automatically.
+
+The platform boundary is explicit: Windows cannot enforce the configured POSIX
+resource limits through this worker; it still has timeout-based process termination
+and bounded concurrency. Python-level socket blocking is not a kernel network
+namespace or general sandbox. Parser libraries are trusted pinned dependencies and
+document content is never executed. After an unexpected crash, operators can compare
+UUID-named files in the ingestion volume with database `source_file_reference` values
+and produce an orphan report. No automatic or destructive orphan cleanup runs.
 
 ```mermaid
 flowchart LR

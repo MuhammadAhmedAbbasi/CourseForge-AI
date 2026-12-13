@@ -64,8 +64,11 @@ publish it to the public internet. Network policy should allow the application o
 to the local database, local filesystem, and explicitly configured private Ollama
 addresses. A disconnected internet route must not alter inference behavior.
 
-CF-003 parsing and document extraction execute locally and do not call either Ollama
-server. Ingestion remains usable when both inference workstations are unavailable.
+CF-003 parsing and document extraction execute locally in bounded child processes and
+do not call either Ollama server. The worker blocks Python socket APIs and uses POSIX
+CPU/address-space limits where supported; it is not a kernel sandbox, and Windows
+has timeout and concurrency bounds but no hard per-process CPU/memory limit. Ingestion
+remains usable when both inference workstations are unavailable.
 The model gateway, Ollama calls, authentication, and local network scheduler remain
 future work. No integration is claimed to be running.
 

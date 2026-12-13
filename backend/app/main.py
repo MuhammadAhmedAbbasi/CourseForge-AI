@@ -1,4 +1,6 @@
+import asyncio
 import logging
+from threading import BoundedSemaphore
 from time import perf_counter
 from typing import Literal
 from uuid import uuid4
@@ -76,6 +78,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     app.state.settings = settings
+    app.state.ingestion_extraction_limiter = BoundedSemaphore(
+        settings.ingestion_processing_concurrency
+    )
+    app.state.ingestion_api_semaphore = asyncio.Semaphore(settings.ingestion_api_concurrency)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):

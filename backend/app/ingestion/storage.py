@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
@@ -18,6 +19,9 @@ class IngestionSourceStore:
     def write(self, ingestion_id: UUID, suffix: str, payload: bytes) -> str:
         if suffix not in {".txt", ".md", ".markdown", ".json", ".docx", ".pdf"}:
             raise SourceStorageError("Unsupported source suffix")
+        temporary: Path | None = None
+        destination: Path | None = None
+        published = False
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             if self.root.is_symlink():
@@ -39,12 +43,34 @@ class IngestionSourceStore:
                 output.write(payload)
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, destination)
+            # Hard-link publication is atomic and fails rather than overwriting a
+            # concurrently-created destination with the same generated identifier.
+            os.link(temporary, destination)
+            published = True
+            temporary.unlink()
+            temporary = None
+            if os.name == "posix":
+                directory_fd = os.open(bucket, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
             return f"{bucket.name}/{name}"
         except OSError as exc:
+            if published and destination is not None:
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if isinstance(exc, SourceStorageError):
                 raise
             raise SourceStorageError("Could not safely store the source file") from exc
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def delete(self, reference: str) -> None:
         path = self._resolve(reference)
@@ -72,6 +98,12 @@ class IngestionSourceStore:
     def _resolve(self, reference: str) -> Path:
         parts = Path(reference).parts
         if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
+            raise SourceStorageError("Invalid source reference")
+        if not re.fullmatch(r"[0-9a-f]{2}", parts[0]) or not re.fullmatch(
+            r"[0-9a-f]{32}\.(?:txt|md|markdown|json|docx|pdf)", parts[1]
+        ):
+            raise SourceStorageError("Invalid source reference")
+        if parts[1][:2] != parts[0]:
             raise SourceStorageError("Invalid source reference")
         path = self.root.joinpath(*parts)
         root_resolved = self.root.resolve(strict=True)

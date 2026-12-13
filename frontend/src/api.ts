@@ -287,6 +287,15 @@ export interface IngestionSummary {
 export interface IngestionDetail extends IngestionSummary {
   source_text: string;
   source_file_reference: string | null;
+  source_curriculum: ParsedCourse;
+  review_changes: ReviewChange[];
+}
+
+export interface ReviewChange {
+  path: string;
+  source_value: unknown;
+  reviewed_value: unknown;
+  revision: number;
 }
 
 export interface IngestionConfirmationResponse {

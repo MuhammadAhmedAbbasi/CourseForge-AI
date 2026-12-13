@@ -1,92 +1,77 @@
-# Development status - CF-003
+# Development status — CF-003-R1
 
 **As of:** 2026-12-13 (Asia/Shanghai)
 
-**Branch:** `feat/cf-003-chinese-course-ingestion`
+**Branch:** `fix/cf-003-ingestion-integrity`
 
-**Base:** `3795d3b07995f877e70cc36da6145ec738a2e157` (accepted `origin/main`)
+**Base:** `78401f06bd45940eb1128519010e2ee8b79b00b3` (`origin/main`)
 
-**State:** Implementation and verification complete; local commit pending.
+**State:** CF-003-R1 implementation and verification complete; commit and push
+pending.
 
 ## Implemented
 
-- Added deterministic local ingestion for pasted text, UTF-8 TXT, Markdown, a
-  documented structured JSON shape, DOCX paragraphs/tables, and text-based PDF.
-  Image-only PDFs receive an explicit OCR-unavailable failure. No model or external
-  parser is used.
-- Added staged parsing contracts for course, project, task, requirements, source
-  references, warnings, proposed hours, and preserved unrecognized source content.
-  The parser recognizes Chinese/Arabic numbering, English/Chinese headings, Markdown,
-  simple tables, and common labeled course facts. It preserves original source text
-  and title punctuation; uncertainty and duplicate identifiers produce review notes.
-- Added source SHA-256 and original upload preservation under generated UUID paths
-  in `CF_INGESTION_ROOT`, with size/expansion/page bounds, suffix checks, symlink and
-  traversal defenses, and a dedicated Compose volume.
-- Added Alembic revision `20261213_0003_course_ingestions`, revision-guarded review,
-  cancellation, original file retrieval, and atomic, idempotent course confirmation.
-  Confirmation maps course/project/task fields into PostgreSQL and maps selected
-  datasets and required technologies/hardware into the initial technical context.
-  Additional reviewed parser fields remain in the ingestion JSONB record.
-- Added course import UI with text/file source input, warnings, source comparison,
-  editable course/project/task fields, ordering controls, explicit save and human
-  confirmation, and navigation to the persisted course workspace.
-- Corrected official-hour validation for legacy shared qualifiers: an exact total
-  cannot be below a practical minimum, while a minimum total can be below an exact
-  practical amount. Legacy required qualifier PATCH nulls are rejected. Proposed
-  allocations are represented separately from official hour requirements.
-- Added a test-only demonstration fixture extracted directly from the supplied
-  CF-003 request and a separate exact title reference fixture.
+- Preserved reviewed course, project, and task titles through confirmation without
+  trimming valid titles. Original source bytes/text and their SHA-256 remain stored.
+- Added bounded local document extraction in a child process with configurable
+  timeout, concurrency, memory budget, safe worker termination, and structured
+  timeout/resource errors. Python socket APIs are blocked. POSIX applies CPU and
+  address-space limits; Windows currently has timeout and concurrency bounds but no
+  hard per-process CPU or memory limit.
+- Moved synchronous parsing, extraction, and database work off the API event loop;
+  each worker owns its SQLAlchemy session. `/api/v1/health` stays responsive while
+  extraction is delayed.
+- Verify SHA-256 before returning uploaded or pasted source. Integrity failures
+  preserve the recorded digest and return a safe structured error. File publication
+  is atomic, failed temporary writes are cleaned up, and orphan cleanup remains an
+  explicit operator action.
+- Added immutable original parsed curriculum and revisioned source-to-review change
+  records. Review may retain only references found in the original parse. Failed,
+  cancelled, and confirmed records cannot be promoted or edited through review.
+- Extended the ingestion workspace with task/project removal, project/task ordering,
+  task movement, counts, source comparison, unsaved-change prompts, and stale-revision
+  recovery. Removing a project with tasks requires confirmation.
+- Added regression coverage for provenance filtering, extraction limits, integrity,
+  storage cleanup, confirmation concurrency, event-loop responsiveness, and review
+  operations. No cloud services, Ollama integration, model downloads, or external
+  parsing were added.
 
 ## Verification actually run
 
-- Full test suite against the isolated disposable PostgreSQL database in the
-  `courseforge-cf002r1_database` internal Docker network: **108 passed**. This
-  includes the exact seven-project/22-task demonstration, review revisions,
-  idempotent confirmation, restart persistence, uploaded-byte preservation, and
-  injected rollback after a task write failure.
-- Targeted parser/extractor/schema suite with Docker networking disabled:
-  **77 passed** using `docker run --network none`. Parsing does not need Ollama or
-  internet access.
-- Migration 0003 `upgrade head`, `downgrade 20261213_0002`, re-upgrade to head, and
-  `alembic check` passed against the disposable database; no ORM/schema drift.
-- Frontend tests: **9 passed**. TypeScript/Vite production build and Prettier check
-  passed.
-- Ruff lint and format checks passed for 36 backend/test files; `pip check` reported
-  no broken requirements.
-- `docker compose -f infrastructure/compose.yaml config -q` passed with temporary
-  validation-only local environment values.
-- Backend test image built with pinned python-docx and pypdf dependencies using
-  Docker's connected package acquisition. The host Python 3.12 is not provisioned
-  with project requirements, so Python checks ran inside the project container.
-- Browser inventory returned no browsers and reported that the browser access host
-  is unavailable. No visual/browser verification is claimed.
-- PostgreSQL integration tests ran on Docker network
-  `courseforge-cf002r1_database`, which Docker reports as `Internal=true`; it has no
-  external internet route. Offline parsing/extraction tests separately ran with
-  Docker `--network none`. No Ollama service is configured or required.
-- No FabriD download, model installation, generated manuals, or course task
-  implementation code was created.
+- Complete backend/PostgreSQL suite in the disposable `courseforge_test` database on
+  Docker's internal-only `courseforge-cf002r1_database` network: **115 passed**.
+- All non-PostgreSQL tests with Docker `--network none`: **103 passed**. This includes
+  parser, extractor, schema, API, and configuration tests without external networking.
+- Migration 0004 was already applied to the disposable database; `alembic check`
+  reported **no new upgrade operations**. Migration upgrade/downgrade/re-upgrade was
+  verified during the prior CF-003-R1 run.
+- Ruff lint passed for `backend` and `tests`. Ruff formatting passed for the modified
+  service and PostgreSQL regression test. A repository-wide format check also reports
+  the pre-existing formatting discrepancy in migration 0002.
+- `pip check`: no broken requirements.
+- Frontend tests: **11 passed**. TypeScript/Vite production build passed. Prettier
+  check passed.
+- Extraction timeout, capacity, resource-error, and worker cleanup tests passed on
+  the Linux container. Windows per-process CPU/memory enforcement is not available
+  in this implementation.
+- Browser inventory reported the browser access host unavailable; browser/visual
+  verification was not performed.
+- A fresh Docker test-image build with `--network none` could not reacquire packages
+  absent from the local cache. Verification used the existing dependency image with
+  the current application, test, and migration files bind-mounted into it.
 
 ## Known limitations
 
-- Deterministic parsing recognizes common heading and labeled-field patterns; it is
-  not a general semantic parser. The user must compare source and draft and resolve
-  warnings before confirmation.
-- Legacy `.doc`, scanned PDF OCR, macros, remote document assets, LLM parsing, and
-  arbitrary table semantics are unsupported.
-- `industry_relevance`, target roles, methodology, supporting deliverables, source
-  numbering/references, proposals, and unmapped content are retained in the ingestion
-  curriculum record because existing course/project/task tables have no dedicated
-  columns for each field.
-- Uploaded files remain stored after cancel/confirm to preserve provenance. A reviewed
-  retention and cleanup workflow is not implemented.
-- The frontend currently allows editing values and ordering and adding projects/tasks;
-  deletion and task/project move operations are intentionally limited to avoid
-  implicit destructive edits. Project/task descriptions and hours are reviewable.
-- The application remains a local single-operator deployment without authentication.
+- Windows does not enforce hard per-process CPU or memory limits for extraction.
+- The child process is not a kernel sandbox; it blocks Python socket APIs and applies
+  operating-system limits where supported.
+- Automatic retention/orphan cleanup is not implemented. Confirmed and cancelled
+  sources remain stored for provenance.
+- Browser verification was unavailable in this environment.
+- Deterministic parsing recognizes documented patterns and requires a human to review
+  warnings and compare the draft to its source.
 
 ## Handoff
 
-The verified implementation is ready for the requested commit on
-`feat/cf-003-chinese-course-ingestion`. Do not merge or begin CF-004 before
-independent review.
+The requested feature branch is ready for the CF-003-R1 commit and push. Do not merge
+into `main` or begin CF-004 before independent review.

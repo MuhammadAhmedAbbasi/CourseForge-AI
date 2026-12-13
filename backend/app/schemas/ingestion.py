@@ -1,9 +1,11 @@
 """Contracts for source ingestion, deterministic parsing, and human review."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -141,6 +143,15 @@ class IngestionSummary(IngestionModel):
 class IngestionDetail(IngestionSummary):
     source_text: str
     source_file_reference: str | None
+    source_curriculum: ParsedCourse
+    review_changes: list[ReviewChange]
+
+
+class ReviewChange(IngestionModel):
+    path: str = Field(min_length=1, max_length=500)
+    source_value: Any
+    reviewed_value: Any
+    revision: int = Field(ge=1)
 
 
 class IngestionListResponse(IngestionModel):

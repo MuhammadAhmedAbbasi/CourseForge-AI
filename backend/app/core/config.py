@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     artifact_root: Path = REPO_ROOT / "workspaces"
     ingestion_root: Path = REPO_ROOT / "workspaces" / "ingestion_sources"
+    ingestion_processing_timeout_seconds: float = Field(default=15.0, ge=0.1, le=120.0)
+    ingestion_processing_memory_mb: int = Field(default=512, ge=128, le=2048)
+    ingestion_processing_concurrency: int = Field(default=2, ge=1, le=8)
+    ingestion_api_concurrency: int = Field(default=4, ge=1, le=16)
 
     @field_validator("cors_origins")
     @classmethod

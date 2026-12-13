@@ -34,6 +34,10 @@ class CourseIngestion(EntityMixin, Base):
     source_file_reference: Mapped[str | None] = mapped_column(String(200))
     parser_version: Mapped[str] = mapped_column(String(80), nullable=False)
     curriculum: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    source_curriculum: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    review_changes: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     warnings: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     status: Mapped[str] = mapped_column(String(40), nullable=False)
     course_id: Mapped[UUID | None] = mapped_column(

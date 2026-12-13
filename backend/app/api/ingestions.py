@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from urllib.parse import quote
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.mappers import course_response
 from app.core.config import Settings
+from app.db import get_session_factory
 from app.dependencies import database_session
 from app.ingestion.extractors import MAX_SOURCE_BYTES
 from app.schemas.ingestion import (
@@ -33,7 +36,23 @@ MAX_REVIEW_BODY_BYTES = 5 * 1024 * 1024
 
 def service(request: Request, session: Session = Depends(database_session)) -> IngestionService:
     settings: Settings = request.app.state.settings
-    return IngestionService(session, settings)
+    return IngestionService(session, settings, request.app.state.ingestion_extraction_limiter)
+
+
+def _run_service_operation(request: Request, operation: Callable[[IngestionService], object]):
+    settings: Settings = request.app.state.settings
+    with get_session_factory()() as session:
+        ingestions = IngestionService(
+            session, settings, request.app.state.ingestion_extraction_limiter
+        )
+        return operation(ingestions)
+
+
+async def _offload_service_operation(
+    request: Request, operation: Callable[[IngestionService], object]
+):
+    async with request.app.state.ingestion_api_semaphore:
+        return await anyio.to_thread.run_sync(_run_service_operation, request, operation)
 
 
 async def _bounded_body(request: Request, maximum: int) -> bytes:
@@ -53,25 +72,28 @@ async def _bounded_body(request: Request, maximum: int) -> bytes:
 
 
 @router.post("/text", response_model=IngestionSummary, status_code=status.HTTP_201_CREATED)
-async def create_text(request: Request, ingestions: IngestionService = Depends(service)):
+async def create_text(request: Request):
     raw = await _bounded_body(request, MAX_REVIEW_BODY_BYTES)
     try:
         source = PastedTextRequest.model_validate_json(raw)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Invalid pasted-text request") from exc
-    return ingestions.create_text(source)
+    return await _offload_service_operation(
+        request, lambda ingestions: ingestions.create_text(source)
+    )
 
 
 @router.post("/file", response_model=IngestionSummary, status_code=status.HTTP_201_CREATED)
 async def create_file(
     request: Request,
     filename: str = Query(min_length=1, max_length=1024),
-    ingestions: IngestionService = Depends(service),
 ):
     payload = await _bounded_body(request, MAX_SOURCE_BYTES)
     if not payload:
         raise HTTPException(status_code=422, detail="The uploaded file is empty")
-    return ingestions.create_file(filename, payload)
+    return await _offload_service_operation(
+        request, lambda ingestions: ingestions.create_file(filename, payload)
+    )
 
 
 @router.get("", response_model=IngestionListResponse)
@@ -100,6 +122,7 @@ def get_original_source(ingestion_id: UUID, ingestions: IngestionService = Depen
         "json": "application/json; charset=utf-8",
         "markdown": "text/markdown; charset=utf-8",
         "txt": "text/plain; charset=utf-8",
+        "pasted_text": "text/plain; charset=utf-8",
     }[record.source_type]
     return Response(
         content=source,
@@ -112,14 +135,15 @@ def get_original_source(ingestion_id: UUID, ingestions: IngestionService = Depen
 async def update_review(
     ingestion_id: UUID,
     request: Request,
-    ingestions: IngestionService = Depends(service),
 ):
     raw = await _bounded_body(request, MAX_REVIEW_BODY_BYTES)
     try:
         review = CurriculumReview.model_validate_json(raw)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Invalid curriculum review") from exc
-    return ingestions.update_review(ingestion_id, review)
+    return await _offload_service_operation(
+        request, lambda ingestions: ingestions.update_review(ingestion_id, review)
+    )
 
 
 @router.post(

@@ -104,6 +104,24 @@ storage destination. The dedicated Compose volume is mounted only at this path.
 Archives are not unpacked, DOCX expansion and PDF pages are bounded, and documents
 are never executed or fetched remotely.
 
+Uploaded-source retrieval recomputes SHA-256 before returning bytes. A mismatch
+returns the structured `source_integrity_error` response and logs only the ingestion
+identifier; missing or invalid stored references fail safely. Pasted-source retrieval
+also verifies the recorded checksum over the original UTF-8 text. The recorded digest
+is never rewritten after a mismatch. Source publication uses a temporary file and
+atomic replacement; abandoned temporary/orphan files are retained for operator-led
+inspection and cleanup rather than automatically deleting confirmed or cancelled
+sources.
+
+Document extraction runs in a bounded local child process. `CF_INGESTION_PROCESSING_TIMEOUT_SECONDS`,
+`CF_INGESTION_PROCESSING_CONCURRENCY`, and `CF_INGESTION_PROCESSING_MEMORY_MB` configure
+the processing timeout, concurrent operations, and worker memory budget. POSIX
+workers apply CPU and address-space limits where supported and are terminated on
+timeout. Windows enforces timeout and concurrency but does not currently enforce a
+hard per-process CPU or memory limit. This worker blocks Python socket APIs; it is
+not a kernel sandbox. Extraction failures, timeout, and available resource-limit
+failures produce safe local error states.
+
 Text/Markdown parsing recognizes labeled course facts, Chinese/English project and
 task headings, numbered Markdown headings/lists, simple extracted tables, and
 Chinese/Arabic numbering. JSON accepts the `ParsedCourse` shape with optional
@@ -120,4 +138,8 @@ and the resulting course link in a single transaction. Repeating confirmation re
 the existing course. Any failed insert rolls the entire transaction back. Dataset
 names are preserved as user-selected labels; no licensing, class mapping, or data
 availability is inferred. Original uploads remain stored after cancellation and
-confirmation; automatic retention cleanup is not implemented yet.
+confirmation; automatic retention cleanup is not implemented. The initial parsed
+curriculum remains immutable, while review changes record source and reviewed values
+with the revision. Only references present in the initial parse may remain in review.
+Failed, cancelled, and confirmed records cannot be promoted or edited through review;
+failed sources require a new ingestion. Confirmation uses the saved current revision.

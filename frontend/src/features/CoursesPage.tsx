@@ -7,9 +7,13 @@ import { IngestionWorkspace } from "./IngestionWorkspace";
 
 interface CoursesPageProps {
   onOpenCourse: (id: string) => void;
+  onIngestionDirtyChange?: (dirty: boolean) => void;
 }
 
-export function CoursesPage({ onOpenCourse }: CoursesPageProps) {
+export function CoursesPage({
+  onOpenCourse,
+  onIngestionDirtyChange,
+}: CoursesPageProps) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -20,15 +24,6 @@ export function CoursesPage({ onOpenCourse }: CoursesPageProps) {
   const [showImporter, setShowImporter] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  if (showImporter) {
-    return (
-      <IngestionWorkspace
-        onBack={() => setShowImporter(false)}
-        onCreated={(id) => onOpenCourse(id)}
-      />
-    );
-  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,6 +69,26 @@ export function CoursesPage({ onOpenCourse }: CoursesPageProps) {
           : "The course could not be archived.",
       );
     }
+  }
+
+  if (showImporter) {
+    return (
+      <IngestionWorkspace
+        onBack={() => setShowImporter(false)}
+        onCreated={(id) => onOpenCourse(id)}
+        onDirtyChange={onIngestionDirtyChange}
+      />
+    );
+  }
+
+  if (showImporter) {
+    return (
+      <IngestionWorkspace
+        onBack={() => setShowImporter(false)}
+        onCreated={(id) => onOpenCourse(id)}
+        onDirtyChange={onIngestionDirtyChange}
+      />
+    );
   }
 
   return (

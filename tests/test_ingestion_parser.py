@@ -164,9 +164,27 @@ def test_oversized_parsed_fields_are_preserved_without_truncation():
 
 
 def test_structured_json_schema_and_malformed_json():
-    parsed, _ = parse_json_outline(
-        '{"title_zh":"Example","projects":[{"title_zh":"P","tasks":[{"title_zh":"T"}]}]}'
+    import json
+
+    exact_title = "  \u5236\u9020\u4e13\u4e1a\uff08USB/OpenCV\uff09  "
+    project_title = " Project\uff08A/B\uff09  "
+    task_title = "  \u4efb\u52a1\uff1aTask 1  "
+    source = json.dumps(
+        {
+            "title_zh": exact_title,
+            "projects": [
+                {
+                    "title_zh": project_title,
+                    "tasks": [{"title_zh": task_title}],
+                }
+            ],
+        },
+        ensure_ascii=False,
     )
+    parsed, _ = parse_json_outline(source)
+    assert parsed.title_zh == exact_title
+    assert parsed.projects[0].title_zh == project_title
+    assert parsed.projects[0].tasks[0].title_zh == task_title
     assert parsed.projects[0].position == 0
     assert parsed.projects[0].tasks[0].position == 0
     with pytest.raises(SourceExtractionError, match="malformed"):
