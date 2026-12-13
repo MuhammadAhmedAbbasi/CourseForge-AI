@@ -2,7 +2,7 @@ import importlib
 from uuid import UUID
 
 import pytest
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.main import create_app
 from fastapi import Query
 from fastapi.testclient import TestClient
@@ -34,14 +34,15 @@ def test_system_info_contains_only_safe_metadata(client):
         "api_version": "v1",
         "schema_version": "1.0",
         "environment": "test",
-        "capabilities": {"persistence": False, "orchestration": False, "execution": False},
+        "capabilities": {"persistence": True, "orchestration": False, "execution": False},
     }
 
 
 def test_openapi_and_docs(client):
     schema = client.get("/api/v1/openapi.json").json()
     assert schema["info"]["version"] == "0.1.0"
-    assert set(schema["paths"]) == {"/api/v1/health", "/api/v1/system/info"}
+    assert {"/api/v1/health", "/api/v1/system/info", "/api/v1/ready"}.issubset(schema["paths"])
+    assert {"/api/v1/courses", "/api/v1/courses/stats"}.issubset(schema["paths"])
     assert "ErrorResponse" in schema["components"]["schemas"]
     assert client.get("/api/v1/docs").status_code == 200
 
@@ -68,6 +69,23 @@ def test_preflight(client):
         },
     )
     assert response.status_code == 200
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "PATCH" in response.headers["access-control-allow-methods"]
+
+
+def test_database_endpoints_return_safe_unavailable_errors(monkeypatch):
+    from app.db import get_engine
+
+    monkeypatch.delenv("CF_DATABASE_URL", raising=False)
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    app = create_app(Settings(_env_file=None, environment="test", database_url=None))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for path in ("/api/v1/ready", "/api/v1/courses"):
+            response = client.get(path)
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "database_unavailable"
+            assert "Database is unavailable" in response.text
 
 
 @pytest.mark.parametrize(

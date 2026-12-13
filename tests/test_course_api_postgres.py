@@ -1,0 +1,259 @@
+"""PostgreSQL integration suite. Requires a migrated disposable test database."""
+
+import os
+from collections.abc import Generator
+from uuid import uuid4
+
+import pytest
+from app.core.config import Settings, get_settings
+from app.db import get_db_session, get_engine
+from app.main import create_app
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+TEST_DATABASE_URL = os.getenv("CF_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not TEST_DATABASE_URL,
+    reason="Set CF_TEST_DATABASE_URL to a disposable migrated PostgreSQL database",
+)
+
+
+@pytest.fixture
+def postgres_client(monkeypatch) -> Generator[tuple[TestClient, Session], None, None]:
+    assert TEST_DATABASE_URL is not None
+    monkeypatch.setenv("CF_DATABASE_URL", TEST_DATABASE_URL)
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    app = create_app(Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL))
+
+    def database_session():
+        with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = database_session
+    # Override the endpoint dependency itself, which wraps get_db_session.
+    from app.dependencies import database_session as endpoint_database_session
+
+    app.dependency_overrides[endpoint_database_session] = database_session
+    cleanup_session = factory()
+    with TestClient(app) as client:
+        yield client, cleanup_session
+    cleanup_session.close()
+    get_engine.cache_clear()
+    get_settings.cache_clear()
+    engine.dispose()
+
+
+def cleanup_course(session: Session, course_id: str) -> None:
+    session.execute(text("DELETE FROM courses WHERE id = :id"), {"id": course_id})
+    session.commit()
+
+
+def test_postgres_course_curriculum_context_revision_and_restart(postgres_client):
+    client, session = postgres_client
+    title = "\u5236\u9020\u884c\u4e1a\u6570\u636e\u9a71\u52a8\u7684\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u7efc\u5408\u9879\u76ee\u5b9e\u8bad"
+    response = client.post(
+        "/api/v1/courses",
+        json={
+            "title_zh": title,
+            "total_teaching_hours": 64,
+            "practical_teaching_hours": 32,
+            "teaching_hours_requirement": "minimum",
+        },
+    )
+    assert response.status_code == 201, response.text
+    course = response.json()
+    course_id = course["id"]
+    assert course["title_zh"] == title
+    assert course["total_teaching_hours"] == "64.00"
+    assert course["teaching_hours"] == "64.00"
+    assert course["practical_teaching_hours"] == "32.00"
+    assert course["teaching_hours_requirement"] == "minimum"
+
+    project_titles = [
+        "\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u9879\u76ee\u6574\u4f53\u8ba4\u77e5\u4e0e\u89c4\u5212"
+    ]
+    project_ids = []
+    for title_zh in project_titles:
+        created = client.post(f"/api/v1/courses/{course_id}/projects", json={"title_zh": title_zh})
+        assert created.status_code == 201, created.text
+        project_ids.append(created.json()["id"])
+        assert created.json()["teaching_hours"] is None
+
+    task_titles = [
+        "\u5de5\u4e1a\u89c6\u89c9\u8d28\u68c0\u4e1a\u52a1\u6d41\u7a0b\u4e0e\u6570\u636e\u5de5\u7a0b\u4ef7\u503c\u8ba4\u77e5",
+        "\u9879\u76ee\u6280\u672f\u65b9\u6848\u8bbe\u8ba1\uff08\u91c7\u96c6\u3001\u5904\u7406\u3001\u5efa\u6a21\u3001\u90e8\u7f72\uff09",
+        "\u5f00\u53d1\u73af\u5883\u4e0e\u5de5\u5177\u94fe\u642d\u5efa\uff08Python, OpenCV, TensorFlow/PyTorch, \u6811\u8393\u6d3e\uff09",
+        "\u8bfe\u7a0b\u5b66\u4e60\u8def\u5f84\u4e0e\u9879\u76ee\u91cc\u7a0b\u7891\u89c4\u5212",
+    ]
+    for position, title_zh in enumerate(task_titles):
+        created = client.post(
+            f"/api/v1/courses/{course_id}/projects/{project_ids[0]}/tasks",
+            json={"title_zh": title_zh},
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["position"] == position
+        assert created.json()["teaching_hours"] is None
+
+    context_response = client.patch(
+        f"/api/v1/courses/{course_id}/technical-context",
+        json={"expected_revision": 1, "datasets": ["FabriD"]},
+    )
+    assert context_response.status_code == 200
+    assert context_response.json()["datasets"] == ["FabriD"]
+    stale_context = client.patch(
+        f"/api/v1/courses/{course_id}/technical-context",
+        json={"expected_revision": 1, "technologies": ["stale"]},
+    )
+    assert stale_context.status_code == 409
+
+    curriculum = client.get(f"/api/v1/courses/{course_id}/curriculum").json()
+    assert [item["title_zh"] for item in curriculum["projects"]] == project_titles
+    assert [item["title_zh"] for item in curriculum["projects"][0]["tasks"]] == task_titles
+    assert client.get(f"/api/v1/courses/{course_id}/technical-context").json()["datasets"] == [
+        "FabriD"
+    ]
+
+    # A second application/client reads committed PostgreSQL data, modeling restart recovery.
+    with TestClient(
+        create_app(Settings(_env_file=None, database_url=TEST_DATABASE_URL))
+    ) as restarted:
+        reread = restarted.get(f"/api/v1/courses/{course_id}")
+        assert reread.status_code == 200
+        assert reread.json()["title_zh"] == title
+        assert reread.json()["task_count"] == len(task_titles)
+
+    updated = client.patch(
+        f"/api/v1/courses/{course_id}",
+        json={
+            "expected_revision": reread.json()["revision"],
+            "positioning": "\u7efc\u5408\u5b9e\u8bad",
+        },
+    )
+    assert updated.status_code == 200
+    stale = client.patch(
+        f"/api/v1/courses/{course_id}",
+        json={"expected_revision": reread.json()["revision"], "description": "stale"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "conflict"
+
+    archived = client.post(
+        f"/api/v1/courses/{course_id}/archive",
+        json={"expected_revision": updated.json()["revision"]},
+    )
+    assert archived.status_code == 200
+    assert archived.json()["status"] == "archived"
+    cleanup_course(session, course_id)
+
+
+def test_postgres_unique_positions_and_nested_course_ownership(postgres_client):
+    client, session = postgres_client
+    first = client.post("/api/v1/courses", json={"title_zh": "\u7532\u8bfe"}).json()
+    second = client.post("/api/v1/courses", json={"title_zh": "\u4e59\u8bfe"}).json()
+    try:
+        project = client.post(
+            f"/api/v1/courses/{first['id']}/projects",
+            json={"title_zh": "\u7532\u9879\u76ee", "position": 4},
+        ).json()
+        duplicate = client.post(
+            f"/api/v1/courses/{first['id']}/projects",
+            json={"title_zh": "\u91cd\u590d", "position": 4},
+        )
+        assert duplicate.status_code == 409
+        mismatch = client.get(f"/api/v1/courses/{second['id']}/projects/{project['id']}")
+        assert mismatch.status_code == 404
+        task = client.post(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks",
+            json={"title_zh": "\u7532\u4efb\u52a1", "position": 2},
+        ).json()
+        mismatch_task = client.get(
+            f"/api/v1/courses/{second['id']}/projects/{project['id']}/tasks/{task['id']}"
+        )
+        assert mismatch_task.status_code == 404
+        duplicate_task = client.post(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks",
+            json={"title_zh": "\u91cd\u590d\u4efb\u52a1", "position": 2},
+        )
+        assert duplicate_task.status_code == 409
+        listed = client.get("/api/v1/courses", params={"q": "甲", "status": "draft", "limit": 1})
+        assert listed.status_code == 200
+        assert listed.json()["total"] == 1
+        assert listed.json()["items"][0]["id"] == first["id"]
+        stats = client.get("/api/v1/courses/stats").json()
+        assert stats == {
+            "schema_version": "1.0",
+            "active_courses": 0,
+            "non_archived_courses": 2,
+            "archived_courses": 0,
+            "projects": 1,
+            "tasks": 1,
+        }
+        current_project = client.get(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}"
+        ).json()
+        updated_project = client.patch(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}",
+            json={"expected_revision": current_project["revision"], "title_en": "Project alpha"},
+        )
+        assert updated_project.status_code == 200
+        task_update = client.patch(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
+            json={"expected_revision": task["revision"], "status": "in_progress"},
+        )
+        assert task_update.status_code == 200
+        assert task_update.json()["status"] == "in_progress"
+        unverified_pass = client.patch(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
+            json={
+                "expected_revision": task_update.json()["revision"],
+                "verification_status": "passed",
+            },
+        )
+        assert unverified_pass.status_code == 409
+        requested_approval = client.patch(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
+            json={
+                "expected_revision": task_update.json()["revision"],
+                "approval_status": "pending",
+            },
+        )
+        assert requested_approval.status_code == 200
+        approved = client.patch(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
+            json={
+                "expected_revision": requested_approval.json()["revision"],
+                "approval_status": "approved",
+            },
+        )
+        assert approved.status_code == 200
+        current = client.get(f"/api/v1/courses/{first['id']}").json()
+        archived = client.post(
+            f"/api/v1/courses/{first['id']}/archive",
+            json={"expected_revision": current["revision"]},
+        )
+        assert archived.status_code == 200
+        assert client.get(f"/api/v1/courses/{second['id']}").json()["status"] == "draft"
+    finally:
+        cleanup_course(session, first["id"])
+        cleanup_course(session, second["id"])
+
+
+def test_postgres_readiness_and_invalid_foreign_key(postgres_client):
+    client, session = postgres_client
+    assert client.get("/api/v1/ready").json() == {
+        "schema_version": "1.0",
+        "status": "ready",
+        "database": "ok",
+        "service": "courseforge-api",
+    }
+    from app.models import Project
+
+    session.add(Project(course_id=uuid4(), title_zh="invalid", position=0))
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()

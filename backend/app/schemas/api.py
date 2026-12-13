@@ -1,0 +1,279 @@
+"""HTTP request and response schemas for persistent course management."""
+
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+from app.schemas.v1 import (
+    ApprovalStatus,
+    LifecycleStatus,
+    NonEmpty,
+    TeachingHoursRequirement,
+    VerificationStatus,
+    WorkStatus,
+)
+
+
+def _official_title(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Title cannot be blank")
+    return value
+
+
+OfficialTitle = Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_official_title)]
+
+
+def _normalize_hours(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+HoursInput = Annotated[
+    Decimal,
+    Field(ge=0, max_digits=8, decimal_places=2),
+    AfterValidator(_normalize_hours),
+]
+
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class APIResponseModel(APIModel):
+    schema_version: Literal["1.0"] = "1.0"
+
+
+class CourseCreate(APIModel):
+    title_zh: OfficialTitle
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    positioning: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] = Field(default_factory=list)
+    final_deliverable: str | None = Field(default=None, max_length=10000)
+    original_outline: str | None = Field(default=None, max_length=50000)
+    total_teaching_hours: HoursInput | None = None
+    practical_teaching_hours: HoursInput | None = None
+    teaching_hours_requirement: TeachingHoursRequirement = TeachingHoursRequirement.UNSPECIFIED
+
+
+class CourseUpdate(APIModel):
+    expected_revision: int = Field(ge=1, strict=True)
+    title_zh: OfficialTitle | None = None
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    positioning: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] | None = None
+    final_deliverable: str | None = Field(default=None, max_length=10000)
+    original_outline: str | None = Field(default=None, max_length=50000)
+    total_teaching_hours: HoursInput | None = None
+    practical_teaching_hours: HoursInput | None = None
+    teaching_hours_requirement: TeachingHoursRequirement | None = None
+    status: LifecycleStatus | None = None
+
+    @model_validator(mode="after")
+    def has_change(self) -> Self:
+        if "title_zh" in self.model_fields_set and self.title_zh is None:
+            raise ValueError("title_zh cannot be null")
+        if not self.model_fields_set.intersection(
+            {
+                "title_zh",
+                "title_en",
+                "description",
+                "positioning",
+                "learning_objectives",
+                "final_deliverable",
+                "original_outline",
+                "total_teaching_hours",
+                "practical_teaching_hours",
+                "teaching_hours_requirement",
+                "status",
+            }
+        ):
+            raise ValueError("At least one course field must be supplied")
+        return self
+
+
+class ArchiveRequest(APIModel):
+    expected_revision: int = Field(ge=1, strict=True)
+
+
+class ProjectCreate(APIModel):
+    title_zh: OfficialTitle
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] = Field(default_factory=list)
+    position: int | None = Field(default=None, ge=0, strict=True)
+    teaching_hours: HoursInput | None = None
+    status: LifecycleStatus = LifecycleStatus.DRAFT
+
+
+class ProjectUpdate(APIModel):
+    expected_revision: int = Field(ge=1, strict=True)
+    title_zh: OfficialTitle | None = None
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] | None = None
+    position: int | None = Field(default=None, ge=0, strict=True)
+    teaching_hours: HoursInput | None = None
+    status: LifecycleStatus | None = None
+
+    @model_validator(mode="after")
+    def has_change(self) -> Self:
+        if "title_zh" in self.model_fields_set and self.title_zh is None:
+            raise ValueError("title_zh cannot be null")
+        if not self.model_fields_set.intersection(
+            {
+                "title_zh",
+                "title_en",
+                "description",
+                "learning_objectives",
+                "position",
+                "teaching_hours",
+                "status",
+            }
+        ):
+            raise ValueError("At least one project field must be supplied")
+        return self
+
+
+class TaskCreate(APIModel):
+    title_zh: OfficialTitle
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    position: int | None = Field(default=None, ge=0, strict=True)
+    teaching_hours: HoursInput | None = None
+    status: WorkStatus = WorkStatus.PENDING
+    verification_status: VerificationStatus = VerificationStatus.NOT_VERIFIED
+    approval_status: ApprovalStatus = ApprovalStatus.NOT_REQUESTED
+
+
+class TaskUpdate(APIModel):
+    expected_revision: int = Field(ge=1, strict=True)
+    title_zh: OfficialTitle | None = None
+    title_en: OfficialTitle | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    position: int | None = Field(default=None, ge=0, strict=True)
+    teaching_hours: HoursInput | None = None
+    status: WorkStatus | None = None
+    verification_status: VerificationStatus | None = None
+    approval_status: ApprovalStatus | None = None
+
+    @model_validator(mode="after")
+    def has_change(self) -> Self:
+        if "title_zh" in self.model_fields_set and self.title_zh is None:
+            raise ValueError("title_zh cannot be null")
+        if not self.model_fields_set.intersection(
+            {
+                "title_zh",
+                "title_en",
+                "description",
+                "position",
+                "teaching_hours",
+                "status",
+                "verification_status",
+                "approval_status",
+            }
+        ):
+            raise ValueError("At least one task field must be supplied")
+        return self
+
+
+class TechnicalContextUpdate(APIModel):
+    expected_revision: int = Field(ge=1, strict=True)
+    technologies: list[NonEmpty] = Field(default_factory=list)
+    datasets: list[NonEmpty] = Field(default_factory=list)
+    models: list[NonEmpty] = Field(default_factory=list)
+    hardware: list[NonEmpty] = Field(default_factory=list)
+    constraints: list[NonEmpty] = Field(default_factory=list)
+    approved_notes: str | None = Field(default=None, max_length=20000)
+
+
+class EntityResponse(APIResponseModel):
+    id: UUID
+    revision: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class TechnicalContextResponse(EntityResponse):
+    course_id: UUID
+    technologies: list[str]
+    datasets: list[str]
+    models: list[str]
+    hardware: list[str]
+    constraints: list[str]
+    approved_notes: str | None
+
+
+class TaskResponse(EntityResponse):
+    project_id: UUID
+    title_zh: str
+    title_en: str | None
+    description: str | None
+    position: int
+    teaching_hours: Decimal | None
+    status: WorkStatus
+    verification_status: VerificationStatus
+    approval_status: ApprovalStatus
+
+
+class ProjectResponse(EntityResponse):
+    course_id: UUID
+    title_zh: str
+    title_en: str | None
+    description: str | None
+    learning_objectives: list[str]
+    position: int
+    teaching_hours: Decimal | None
+    status: LifecycleStatus
+    task_count: int = 0
+
+
+class CurriculumProject(ProjectResponse):
+    tasks: list[TaskResponse] = Field(default_factory=list)
+
+
+class CourseResponse(EntityResponse):
+    title_zh: str
+    title_en: str | None
+    description: str | None
+    positioning: str | None
+    learning_objectives: list[str]
+    final_deliverable: str | None
+    original_outline: str | None
+    total_teaching_hours: Decimal | None
+    practical_teaching_hours: Decimal | None
+    teaching_hours_requirement: TeachingHoursRequirement
+    # Compatibility field retained for CF-001 clients.
+    teaching_hours: Decimal | None
+    status: LifecycleStatus
+    project_count: int = 0
+    task_count: int = 0
+
+
+class CourseListResponse(APIResponseModel):
+    items: list[CourseResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class CourseStatsResponse(APIResponseModel):
+    active_courses: int
+    non_archived_courses: int
+    archived_courses: int
+    projects: int
+    tasks: int
+
+
+class CurriculumResponse(APIResponseModel):
+    course: CourseResponse
+    projects: list[CurriculumProject]
+
+
+class ReadyResponse(APIResponseModel):
+    status: str
+    database: str
+    service: str = "courseforge-api"

@@ -1,15 +1,13 @@
-"""Lazy database wiring only. No domain models, table creation, or implicit I/O."""
+"""Database wiring and session boundaries; schema changes are owned by Alembic."""
 
+from collections.abc import Generator
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
-
-
-class Base(DeclarativeBase):
-    pass
+from app.models.base import Base  # noqa: F401  # Public metadata import for Alembic/tests.
 
 
 @lru_cache
@@ -24,3 +22,18 @@ def get_engine() -> Engine:
 
 def get_session_factory() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), expire_on_commit=False)
+
+
+def get_db_session() -> Generator[Session, None, None]:
+    """Yield one request-scoped session; callers own transaction boundaries."""
+    session = get_session_factory()()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def check_database() -> None:
+    """Raise if PostgreSQL cannot answer a bounded readiness probe."""
+    with get_engine().connect() as connection:
+        connection.execute(text("SELECT 1"))

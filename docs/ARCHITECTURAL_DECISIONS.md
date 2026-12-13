@@ -12,17 +12,17 @@ model providers require a later explicit policy decision.
 **Consequence:** Operators own local PostgreSQL and artifact backups. Provider and
 worker adapters must be tested without assuming a hosted service.
 
-## ADR-002: contracts before ORM and orchestration
+## ADR-002: versioned contracts with a bounded first persistence slice
 
-**Decision:** Version Pydantic contracts before implementing database tables or
-LangGraph graphs.
+**Decision:** Keep versioned Pydantic contracts separate from ORM entities and
+implement only Course, Project, Task, and course technical context in CF-002.
 
 **Rationale:** The API, persistence, and graph state need a shared boundary while
 remaining independently evolvable. Contracts make Unicode preservation, ordering,
 nullable hours, provenance, and human gates testable now.
 
-**Consequence:** CF-001 has no persistence or graph behavior; the first migration
-must map and review these contracts rather than infer them from ad hoc handlers.
+**Consequence:** Remaining agents, artifacts, evaluations, and approvals stay
+contracts only. Future migrations must map and review them independently.
 
 ## ADR-003: process health is separate from readiness
 
@@ -32,8 +32,8 @@ must map and review these contracts rather than infer them from ad hoc handlers.
 and would falsely imply orchestration/execution readiness. Capability flags make
 the current boundary inspectable without leaking connection details.
 
-**Consequence:** A future readiness endpoint must define dependency-specific status,
-timeouts, and failure semantics separately.
+**Consequence:** `/api/v1/ready` now probes PostgreSQL with a bounded connection
+timeout and reports 503 safely. Model and orchestration readiness remain separate.
 
 ## ADR-004: isolated execution is a trust boundary
 
@@ -44,3 +44,55 @@ Docker access would create unacceptable blast radius.
 
 **Consequence:** Worker manifests, output paths, resource limits, and evidence
 contracts must be designed before autonomous execution is enabled.
+
+## ADR-005: ordered relational curriculum and revision guarded writes
+
+**Decision:** Store projects and tasks as relational children, enforce unique
+positions at the database boundary, archive courses instead of exposing deletion,
+and require expected revisions for updates.
+
+**Rationale:** Course outlines are authoritative ordered structures. PostgreSQL
+constraints and row locks protect them from duplicate positions and conflicting
+edits; revision tokens make stale-browser conflicts visible.
+
+**Consequence:** Position swaps need a dedicated reorder operation in a future task.
+Course, project, task, and context updates are transactional. The initial schema is
+intentionally limited to four tables.
+
+## ADR-006: nullable qualified hours and CF-001 wire compatibility
+
+**Decision:** Use nullable decimal total/practical hours plus an explicit
+`exact|minimum|proposed|unspecified` qualifier. Retain `teaching_hours` as a legacy
+course input/response alias while new clients use `total_teaching_hours`.
+
+**Rationale:** A number without its qualifier changes meaning; null must continue to
+mean unknown. CF-001 already exposed `teaching_hours`, so an alias avoids silently
+breaking that contract.
+
+**Consequence:** Responses may contain both fields. Once old clients are retired, a
+separately versioned contract can remove the alias.
+
+## ADR-007: local single-operator trust boundary
+
+**Decision:** Bind container host ports to loopback and document that CF-002 has no
+authentication or multi-user authorization.
+
+**Rationale:** Persistent course outlines and technical notes are private; CORS
+restricts browsers but does not authenticate API calls.
+
+**Consequence:** Do not expose this release to a LAN or public network. Add an
+authenticated boundary before expanding access beyond the local operator.
+
+## ADR-008: future approval and evaluation contract corrections
+
+**Decision:** Keep approval/evaluation workflows out of CF-002 and record required
+contract changes for their later milestones.
+
+**Rationale:** Roadmap/task-scope approvals can precede artifact creation; requiring
+an artifact now would block legitimate approval gates. Evaluation scores need an
+unambiguous 0–100 scale. Artifact policy provenance and detailed verification states
+need explicit ownership and evidence contracts.
+
+**Consequence:** CF-001's artifact-only `ApprovalRequest` and normalized 0–1 score
+must be revised in the future approval/evaluation task, with migration compatibility
+and tests. CF-002 does not claim these workflows are implemented.

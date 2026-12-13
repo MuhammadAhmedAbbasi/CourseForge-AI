@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from app.schemas.api import CourseCreate
 from app.schemas.v1 import (
     Agent,
     AgentAssignment,
@@ -92,6 +93,51 @@ def test_missing_and_zero_hours_and_multiple_courses():
     assert representative_contracts()[2].teaching_hours == Decimal("2.50")
 
 
+def test_course_hours_qualifiers_and_legacy_field_compatibility():
+    exact = Course(
+        title_zh="精确学时课程",
+        total_teaching_hours="64",
+        practical_teaching_hours="32",
+        teaching_hours_requirement="exact",
+    )
+    minimum = Course(
+        title_zh="最低学时课程",
+        total_teaching_hours="64",
+        teaching_hours_requirement="minimum",
+    )
+    proposed = Course(
+        title_zh="建议学时课程",
+        total_teaching_hours="60",
+        teaching_hours_requirement="proposed",
+    )
+    legacy = Course(title_zh="兼容课程", teaching_hours="48")
+    assert exact.total_teaching_hours == Decimal("64")
+    assert exact.practical_teaching_hours == Decimal("32")
+    assert minimum.teaching_hours_requirement == "minimum"
+    assert proposed.teaching_hours_requirement == "proposed"
+    assert legacy.total_teaching_hours == Decimal("48")
+
+
+def test_course_description_and_outline_roundtrip():
+    course = Course(
+        title_zh="工程课程",
+        description="Course description",
+        positioning="Advanced programme",
+        learning_objectives=["Build a workflow", "Evaluate evidence"],
+        final_deliverable="Validated project",
+        original_outline="第一章\n  原始章节标题  ",
+    )
+    assert Course.model_validate_json(course.model_dump_json()) == course
+    assert course.original_outline == "第一章\n  原始章节标题  "
+
+
+def test_http_create_contract_rejects_server_owned_metadata():
+    with pytest.raises(ValidationError):
+        CourseCreate.model_validate({"title_zh": "课程", "id": str(uuid4())})
+    with pytest.raises(ValidationError):
+        CourseCreate.model_validate({"title_zh": "课程", "schema_version": "1.0"})
+
+
 def test_project_and_task_ordering():
     course, project, task, *_ = representative_contracts()
     assert project.course_id == course.id and project.position == 1
@@ -122,6 +168,11 @@ def test_project_and_task_ordering():
 def test_invalid_course_input(updates):
     with pytest.raises(ValidationError):
         Course.model_validate({"title_zh": "课程", **updates})
+
+
+def test_course_rejects_conflicting_legacy_and_total_hour_fields():
+    with pytest.raises(ValidationError):
+        Course(title_zh="课程", teaching_hours=40, total_teaching_hours=64)
 
 
 @pytest.mark.parametrize("position", [-1, True, 1.5, "1"])

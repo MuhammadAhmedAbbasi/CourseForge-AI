@@ -1,10 +1,10 @@
-"""CF-001 contracts. References are UUIDs; cross-entity integrity is a future service concern."""
+"""Versioned contracts shared by the API, persistence layer, and future graph state."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -46,6 +46,13 @@ class ApprovalStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class TeachingHoursRequirement(StrEnum):
+    EXACT = "exact"
+    MINIMUM = "minimum"
+    PROPOSED = "proposed"
+    UNSPECIFIED = "unspecified"
+
+
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
     schema_version: Literal["1.0"] = "1.0"
@@ -79,19 +86,44 @@ class TitledEntity(Entity):
 
 class Course(TitledEntity):
     status: LifecycleStatus = LifecycleStatus.DRAFT
+    description: str | None = Field(default=None, max_length=10000)
+    positioning: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] = Field(default_factory=list)
+    final_deliverable: str | None = Field(default=None, max_length=10000)
+    original_outline: str | None = Field(default=None, max_length=50000)
+    total_teaching_hours: Hours | None = None
+    practical_teaching_hours: Hours | None = None
+    teaching_hours_requirement: TeachingHoursRequirement = TeachingHoursRequirement.UNSPECIFIED
+    # Kept for CF-001 wire compatibility. New clients should use total_teaching_hours.
     teaching_hours: Hours | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_legacy_teaching_hours(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            legacy = value.get("teaching_hours")
+            total = value.get("total_teaching_hours")
+            if total is None and legacy is not None:
+                value = dict(value)
+                value["total_teaching_hours"] = legacy
+            elif total is not None and legacy is not None and total != legacy:
+                raise ValueError("teaching_hours and total_teaching_hours must match")
+        return value
 
 
 class Project(TitledEntity):
     course_id: UUID
     position: Position
     status: LifecycleStatus = LifecycleStatus.DRAFT
+    description: str | None = Field(default=None, max_length=10000)
+    learning_objectives: list[NonEmpty] = Field(default_factory=list)
     teaching_hours: Hours | None = None
 
 
 class Task(TitledEntity):
     project_id: UUID
     position: Position
+    description: str | None = Field(default=None, max_length=10000)
     status: WorkStatus = WorkStatus.PENDING
     teaching_hours: Hours | None = None
     verification_status: VerificationStatus = VerificationStatus.NOT_VERIFIED
@@ -156,6 +188,18 @@ class TechnicalContext(Entity):
     technologies: list[NonEmpty] = Field(default_factory=list)
     constraints: list[NonEmpty] = Field(default_factory=list)
     source_refs: list[ArtifactReference] = Field(default_factory=list)
+
+
+class CourseTechnicalContext(Entity):
+    """Persistent, course-scoped context; large datasets and binaries remain external."""
+
+    course_id: UUID
+    technologies: list[NonEmpty] = Field(default_factory=list)
+    datasets: list[NonEmpty] = Field(default_factory=list)
+    models: list[NonEmpty] = Field(default_factory=list)
+    hardware: list[NonEmpty] = Field(default_factory=list)
+    constraints: list[NonEmpty] = Field(default_factory=list)
+    approved_notes: str | None = Field(default=None, max_length=20000)
 
 
 class PolicyReference(Entity):
