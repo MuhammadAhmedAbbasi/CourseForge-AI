@@ -63,7 +63,14 @@ def course_response(course: Course) -> CourseResponse:
         original_outline=course.original_outline,
         total_teaching_hours=course.total_teaching_hours,
         practical_teaching_hours=course.practical_teaching_hours,
-        teaching_hours_requirement=course.teaching_hours_requirement,
+        total_teaching_hours_requirement=course.total_teaching_hours_requirement,
+        practical_teaching_hours_requirement=course.practical_teaching_hours_requirement,
+        teaching_hours_requirement=(
+            course.total_teaching_hours_requirement
+            if course.total_teaching_hours_requirement
+            == course.practical_teaching_hours_requirement
+            else "unspecified"
+        ),
         teaching_hours=course.total_teaching_hours,
         status=course.status,
         project_count=len(projects),

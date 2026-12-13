@@ -5,6 +5,11 @@ persistent course, project, task, and course technical-context management on top
 the CF-001 FastAPI and React foundation. AI agents, automatic course parsing, artifact
 storage, and generated-code execution remain out of scope.
 
+Normal operation must work fully offline. Future inference is restricted to configured
+local or explicitly approved private-LAN Ollama endpoints; cloud inference and
+fallback, external embeddings, cloud persistence, and telemetry are prohibited. See
+[the mandatory offline architecture](docs/OFFLINE_ARCHITECTURE.md).
+
 ## Local development
 
 Requires Python 3.11+ and Node.js 24. The development machine uses Python 3.12.
@@ -40,7 +45,10 @@ Choose a local PostgreSQL password and put it only in the untracked `.env`. Set
 `POSTGRES_PASSWORD` and set `CF_DATABASE_URL` to a PostgreSQL URL using that same
 password, with any URL-reserved characters percent-encoded. Compose publishes the
 frontend at `http://127.0.0.1:8080` and the API at `http://127.0.0.1:8000`; both host
-bindings use loopback. Apply migrations in the running API container:
+bindings use loopback. Compose itself does not pull in offline mode; provision all
+pinned base images and application images ahead of time, then start with
+`docker compose --pull never`. See `docs/OFFLINE_ARCHITECTURE.md` for the offline
+package/image/model provisioning procedure. Apply migrations in the running API container:
 
 ```powershell
 docker compose --env-file .env -f infrastructure/compose.yaml up --build -d

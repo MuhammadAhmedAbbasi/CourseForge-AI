@@ -4,7 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from app.schemas.api import CourseCreate
+from app.schemas.api import CourseCreate, CourseUpdate, TaskCreate, TaskUpdate
 from app.schemas.v1 import (
     Agent,
     AgentAssignment,
@@ -111,11 +111,70 @@ def test_course_hours_qualifiers_and_legacy_field_compatibility():
         teaching_hours_requirement="proposed",
     )
     legacy = Course(title_zh="兼容课程", teaching_hours="48")
+    independent = Course(
+        title_zh="独立要求课程",
+        total_teaching_hours="64",
+        practical_teaching_hours="32",
+        total_teaching_hours_requirement="minimum",
+        practical_teaching_hours_requirement="exact",
+    )
     assert exact.total_teaching_hours == Decimal("64")
     assert exact.practical_teaching_hours == Decimal("32")
     assert minimum.teaching_hours_requirement == "minimum"
     assert proposed.teaching_hours_requirement == "proposed"
     assert legacy.total_teaching_hours == Decimal("48")
+    assert independent.total_teaching_hours_requirement == "minimum"
+    assert independent.practical_teaching_hours_requirement == "exact"
+    with pytest.raises(ValidationError):
+        Course(
+            title_zh="invalid exact hours",
+            total_teaching_hours=24,
+            practical_teaching_hours=32,
+            total_teaching_hours_requirement="exact",
+            practical_teaching_hours_requirement="exact",
+        )
+
+
+def test_course_create_supports_independent_qualifiers_and_legacy_mapping():
+    independent = CourseCreate.model_validate(
+        {
+            "title_zh": "课程",
+            "total_teaching_hours": 64,
+            "practical_teaching_hours": 48,
+            "total_teaching_hours_requirement": "minimum",
+            "practical_teaching_hours_requirement": "exact",
+        }
+    )
+    assert independent.total_teaching_hours_requirement == "minimum"
+    assert independent.practical_teaching_hours_requirement == "exact"
+    legacy = CourseCreate.model_validate(
+        {"title_zh": "兼容", "teaching_hours_requirement": "minimum"}
+    )
+    assert legacy.teaching_hours_requirement == "minimum"
+    with pytest.raises(ValidationError):
+        CourseCreate.model_validate(
+            {
+                "title_zh": "invalid",
+                "total_teaching_hours": 24,
+                "practical_teaching_hours": 32,
+                "total_teaching_hours_requirement": "exact",
+                "practical_teaching_hours_requirement": "exact",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "status",
+        "learning_objectives",
+        "total_teaching_hours_requirement",
+        "practical_teaching_hours_requirement",
+    ],
+)
+def test_course_patch_rejects_explicit_null_for_required_fields(field):
+    with pytest.raises(ValidationError):
+        CourseUpdate.model_validate({"expected_revision": 1, field: None})
 
 
 def test_course_description_and_outline_roundtrip():
@@ -136,6 +195,16 @@ def test_http_create_contract_rejects_server_owned_metadata():
         CourseCreate.model_validate({"title_zh": "课程", "id": str(uuid4())})
     with pytest.raises(ValidationError):
         CourseCreate.model_validate({"title_zh": "课程", "schema_version": "1.0"})
+    with pytest.raises(ValidationError):
+        TaskCreate.model_validate(
+            {"title_zh": "任务", "project_id": str(uuid4()), "approval_status": "approved"}
+        )
+    with pytest.raises(ValidationError):
+        TaskCreate.model_validate({"title_zh": "任务", "verification_status": "passed"})
+    with pytest.raises(ValidationError):
+        TaskUpdate.model_validate({"expected_revision": 1, "approval_status": "approved"})
+    with pytest.raises(ValidationError):
+        TaskUpdate.model_validate({"expected_revision": 1, "verification_status": "passed"})
 
 
 def test_project_and_task_ordering():

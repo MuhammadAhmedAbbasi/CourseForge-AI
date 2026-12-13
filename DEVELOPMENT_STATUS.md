@@ -1,93 +1,74 @@
-# Development status — CF-002
+# Development status - CF-002-R1
 
-**As of:** 2026-12-13 (Asia/Shanghai)  
-**State:** CF-002 implementation and PostgreSQL integration verification complete; independent review recommended.
+**As of:** 2026-12-13 (Asia/Shanghai)
 
-## Implemented
+**Branch:** `feat/cf-002-persistent-course-management`
 
-- PostgreSQL ORM models for `courses`, `projects`, `tasks`, and
-  `course_technical_contexts`; UUID primary keys, foreign keys, status checks,
-  timestamp/revision metadata, indexes, one-context-per-course, and unique sibling
-  positions.
-- Alembic revision `20261213_0001` imports model metadata and creates/drops all four
-  tables. Application startup does not auto-create schema.
-- Separate repository/service/API layers with explicit service transactions,
-  PostgreSQL row locks, optimistic revision checks, lifecycle/work transitions,
-  deterministic ordering, archive semantics, nested ownership checks, and redacted
-  errors.
-- Persistent course descriptions, positioning, objectives, deliverable, original
-  outline, total/practical hours, and exact/minimum/proposed/unspecified qualifier.
-  The legacy `teaching_hours` course field remains as a wire-compatibility alias.
-- Course CRUD/archive, project/task create/read/update, ordered curriculum, technical
-  context, paginated/searchable/status-filtered course listing, aggregate statistics,
-  process health, and database readiness endpoints.
-- React course overview and aggregate stats, paginated/searchable/filtered course
-  library, course creation, curriculum navigation/editing, project/task creation,
-  revision conflict messages, archival confirmation, and editable technical context.
-- Local-only Compose port bindings, single-operator security documentation, and
-  explicit non-goals for authentication, agents, registries, and execution.
+**Base:** `a73f054751b15d05f37e232d74ed50aa8933c242`
+**State:** R1 implementation and verification complete; commit and independent review pending.
+
+## Corrections implemented
+
+- Documented mandatory fully offline normal use, the primary NVIDIA workstation and
+  private-LAN AMD inference workstation, local PostgreSQL/artifacts/embeddings,
+  configurable Ollama endpoints and models, bounded future scheduling, no cloud
+  fallback, network boundaries, and offline dependency/image provisioning in
+  `docs/OFFLINE_ARCHITECTURE.md`. Updated repository guidance, requirements, README,
+  architecture, decisions, and implementation plan to inherit this requirement.
+- Task creation defaults to pending, not verified, and not requested. General task
+  APIs reject caller-supplied verification or approval outcomes. Future evidence,
+  approval, reopening, and verification invalidation requirements are documented.
+- Archived courses remain readable; project/task creation and project, task, and
+  technical-context mutations are rejected.
+- Added migration `20261213_0002_independent_hour_requirements.py` without modifying
+  migration 0001. Existing shared qualifiers populate both new fields; downgrade
+  preserves the total qualifier because a shared field cannot represent differing
+  values. Updated persistence, API contracts, mappers, frontend forms/types, and docs.
+- PATCH contracts reject explicit null for non-nullable fields while preserving
+  optional-field clearing and omission behavior. Exact/exact hours enforce practical
+  hours not exceeding total; valid mixed qualifiers remain accepted.
+- Updated the PostgreSQL demonstration with the exact hyphenated official Chinese
+  course title and preserved all four task titles. Verified minimum total/practical
+  hours of 64/32, null project/task hours, and FabriD as the selected dataset.
+- Reviewed lock ordering and read-only query locks; added a concurrent revision race
+  test and coverage that partial technical-context updates preserve omitted fields.
 
 ## Verification actually run
 
-- PostgreSQL 17 container started under isolated Compose project
-  `courseforge-cf002`; backend container reached healthy state.
-- Created a separate empty `courseforge_test` database. Alembic `upgrade head`,
-  `downgrade base`, and `upgrade head` succeeded on that disposable database.
-  Inspected the version row, four tables, foreign keys, unique constraints, and
-  status checks. Alembic `check` reported no model/schema differences. `GET
-  /api/v1/ready` returned PostgreSQL readiness.
-- Ran the complete suite from an ephemeral test image attached to the Compose
-  database network, with `CF_TEST_DATABASE_URL` targeting only `courseforge_test`:
-  **78 passed**, including actual PostgreSQL CRUD, Unicode round-trip, null hours,
-  ordering, duplicate positions, foreign keys, cross-course mismatches, stale
-  revisions, technical context, archival, readiness, and data reads through a new
-  application instance.
-- Host unit/API/schema suite: **75 passed, 3 PostgreSQL integration tests skipped**
-  because the host cannot reach the Docker-published database port; the same full
-  suite passed inside Docker against PostgreSQL.
-- Frontend Vitest: **7 passed**. `npm run build` passed TypeScript and Vite. Prettier
-  check passed.
-- Ruff lint/format passed; `pip check` passed.
-- Compose configuration validation passed. Backend and PostgreSQL runtime started.
-- Created a synthetic course through the live Uvicorn container, restarted that
-  backend container, and retrieved the same Chinese title and teaching-hour value
-  afterward. A local Vite server on `127.0.0.1:5174` served the frontend shell; the
-  API accepted its CORS preflight and `/ready` was healthy. The browser-based UI
-  fetch itself was not exercised because browser tooling was unavailable.
-- Docker frontend image build was blocked while fetching Docker Hub authorization
-  tokens for `node:24-alpine` and `nginx:1.28-alpine`. Frontend-to-Compose-browser
-  verification therefore remains pending.
-- Browser connector was unavailable (no browser access host). No visual browser QA
-  is claimed. A pre-existing process also owned port 5173 earlier in the task; it was
-  left untouched.
-- The CF-002 integration demonstration used synthetic data; no external dataset was
-  downloaded. `COURSE_DEVELOPMENT_RULES.md` remains absent; none was invented.
+- Disposable PostgreSQL integration suite in the isolated Docker test image:
+  **85 passed**. Coverage includes persistence/restart reads, archived mutations,
+  invalid task outcome writes, invalid PATCH nulls, concurrent revision conflicts,
+  partial context preservation, official fixture data, and the legacy migration test.
+- Explicit migration downgrade to `20261213_0001`, upgrade to head, and `alembic
+  check`: passed; no model/schema differences detected.
+- Backend Ruff lint and format checks: passed (**25 files**). Python `pip check` in the
+  isolated project image: no broken requirements.
+- Frontend Vitest: **7 passed**. TypeScript/Vite production build and Prettier check:
+  passed.
+- Built the backend test image using the cached Python base image. The host Python
+  environment has no pytest/Ruff installed; the project checks above ran in the
+  isolated project image instead.
+- Code and configuration inspection found no cloud inference, external database,
+  embedding, or telemetry clients in the normal backend/frontend runtime. A fully
+  disconnected end-to-end runtime was not simulated.
+- Docker frontend image build remains unverified: an earlier attempt was blocked
+  fetching Docker Hub authorization tokens for its base images. The offline image
+  save/load procedure is documented; it has not been exercised as a complete bundle.
+- Browser verification was unavailable because no browser access host was provided;
+  no visual UI verification is claimed.
+- No Ollama installation/integration, model download, FabriD download, course manual,
+  or external inference was performed.
 
-## Known limits
+## Remaining limits and handoff
 
-- This is a local single-operator release; authentication and multi-user authorization
-  are not implemented. Keep services bound to loopback.
-- Technical-context notes have no approval actor/workflow/audit trail yet.
-- Course/project/task evaluation and approval systems, artifacts, model integrations,
-  orchestration, import, and execution are not implemented.
-- PostgreSQL integration verification passed inside Docker. Host pytest skipped its
-  three PostgreSQL tests because no host-reachable `CF_TEST_DATABASE_URL` was set;
-  browser verification is pending.
-- One Starlette deprecation warning notes `httpx`-backed `TestClient` will need the
-  supported replacement dependency in a future compatible upgrade.
-
-## Manual browser verification (pending)
-
-After configuring a local `.env`, start the services with Compose and apply Alembic
-head. Open `http://127.0.0.1:8080`, create a synthetic Chinese-titled course with
-unknown hours left blank, add an ordered project and task, edit technical context,
-refresh the page, verify all values and ordering remain, then archive the course and
-confirm it appears under the archived status filter. Verify loading/error recovery by
-stopping and restarting the backend. Browser inspection was not run because the
-computer-use browser connector had no browser access host.
-
-## Next recommended task
-
-Independent review of CF-002. Later milestones are in `docs/IMPLEMENTATION_PLAN.md`.
-No pull request, merge, or deployment has been performed. The feature-branch commit
-is recorded in the delivery handoff.
+- This remains a local single-operator application without authentication or
+  multi-user authorization. Keep services loopback-bound unless a separately reviewed
+  authenticated LAN deployment is implemented.
+- The two-endpoint Ollama gateway, AMD acceleration verification, local embeddings,
+  inference queue/recovery, course ingestion, and other later milestones are
+  documented requirements only; they are not implemented in CF-002-R1.
+- Test output includes the existing Starlette/httpx and Alembic configuration
+  deprecation warnings; they did not fail verification.
+- Changes remain uncommitted. Commit on this feature branch with
+  `fix(CF-002): harden persistence and enforce offline architecture`, push the branch,
+  and stop for independent review. Do not merge into main.

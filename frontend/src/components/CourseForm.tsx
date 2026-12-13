@@ -25,7 +25,9 @@ export function CourseForm({ onCreated, onCancel }: CourseFormProps) {
   const [outline, setOutline] = useState("");
   const [totalHours, setTotalHours] = useState("");
   const [practicalHours, setPracticalHours] = useState("");
-  const [requirement, setRequirement] =
+  const [totalRequirement, setTotalRequirement] =
+    useState<HoursRequirement>("unspecified");
+  const [practicalRequirement, setPracticalRequirement] =
     useState<HoursRequirement>("unspecified");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -59,7 +61,8 @@ export function CourseForm({ onCreated, onCancel }: CourseFormProps) {
       original_outline: outline || null,
       total_teaching_hours: total,
       practical_teaching_hours: practical,
-      teaching_hours_requirement: requirement,
+      total_teaching_hours_requirement: totalRequirement,
+      practical_teaching_hours_requirement: practicalRequirement,
     };
     try {
       onCreated(await createCourse(input));
@@ -109,11 +112,25 @@ export function CourseForm({ onCreated, onCancel }: CourseFormProps) {
           />
         </label>
         <label className="field">
-          Hours requirement
+          Total hours requirement
           <select
-            value={requirement}
+            value={totalRequirement}
             onChange={(event) =>
-              setRequirement(event.target.value as HoursRequirement)
+              setTotalRequirement(event.target.value as HoursRequirement)
+            }
+          >
+            <option value="unspecified">Unspecified</option>
+            <option value="exact">Exact</option>
+            <option value="minimum">Minimum</option>
+            <option value="proposed">Proposed</option>
+          </select>
+        </label>
+        <label className="field">
+          Practical hours requirement
+          <select
+            value={practicalRequirement}
+            onChange={(event) =>
+              setPracticalRequirement(event.target.value as HoursRequirement)
             }
           >
             <option value="unspecified">Unspecified</option>

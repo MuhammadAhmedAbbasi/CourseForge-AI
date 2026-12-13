@@ -3,6 +3,9 @@
 CF-001 foundation and CF-002 persistent course management are implemented. The
 remaining milestones should be independently reviewed and tested.
 
+All milestones inherit the fully offline constraint documented in
+`docs/OFFLINE_ARCHITECTURE.md`; do not introduce online provider fallbacks.
+
 1. **Local authentication and operator boundary** — add session protection before
    exposing beyond loopback; define recovery and migration without changing the
    current single-operator deployment silently.
@@ -13,10 +16,11 @@ remaining milestones should be independently reviewed and tested.
    immutable versions, path/symlink defenses, and provenance APIs.
 4. **Policy and approval gates** — store policy references, approval transitions,
    audit events, and explicit human decision requirements.
-5. **Provider abstraction** — add a local model adapter interface, bounded calls,
-   redaction policy, timeout/retry metrics, and offline contract tests.
-6. **LangGraph orchestration** — introduce graph state from versioned references,
-   resumability, bounded retries, cancellation, and event observability.
+5. **Local Ollama gateway** — configure two or more Ollama endpoints, local-only
+   model profiles, independent endpoint concurrency limits, availability/model
+   checks, bounded queues, cancellation, and explicit local-only failure routing.
+6. **Offline LangGraph orchestration** — introduce graph state from versioned
+   references, resumability, bounded retries, cancellation, and local observability.
 7. **Isolated execution worker** — choose and threat-model the sandbox, enforce
    resource/network/filesystem limits, and return evidence without host execution.
 8. **Course authoring UX expansion** — add import/review workflows with empty,

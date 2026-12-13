@@ -12,6 +12,7 @@ import {
 import type {
   Course,
   CurriculumResponse,
+  HoursRequirement,
   Task,
   TechnicalContext,
   WorkStatus,
@@ -169,10 +170,10 @@ export function CourseWorkspace({ courseId, onBack }: CourseWorkspaceProps) {
         <span>{course.task_count} tasks</span>
         <span aria-hidden="true">·</span>
         <span>
-          {course.total_teaching_hours ?? "—"} teaching hours{" "}
-          {course.teaching_hours_requirement !== "unspecified"
-            ? `(${course.teaching_hours_requirement})`
-            : ""}
+          {course.total_teaching_hours ?? "—"} total hours (
+          {course.total_teaching_hours_requirement}) ·{" "}
+          {course.practical_teaching_hours ?? "—"} practical (
+          {course.practical_teaching_hours_requirement})
         </span>
         <span className="revision-note">Revision {course.revision}</span>
       </div>
@@ -325,6 +326,17 @@ function CourseEdit({
   const [description, setDescription] = useState(course.description ?? "");
   const [positioning, setPositioning] = useState(course.positioning ?? "");
   const [titleEn, setTitleEn] = useState(course.title_en ?? "");
+  const [totalHours, setTotalHours] = useState(
+    course.total_teaching_hours ?? "",
+  );
+  const [practicalHours, setPracticalHours] = useState(
+    course.practical_teaching_hours ?? "",
+  );
+  const [totalRequirement, setTotalRequirement] = useState<HoursRequirement>(
+    course.total_teaching_hours_requirement,
+  );
+  const [practicalRequirement, setPracticalRequirement] =
+    useState<HoursRequirement>(course.practical_teaching_hours_requirement);
   const [error, setError] = useState<string | null>(null);
   if (!editing)
     return (
@@ -338,10 +350,26 @@ function CourseEdit({
       onSubmit={async (event) => {
         event.preventDefault();
         try {
+          const total = totalHours.trim() ? Number(totalHours) : null;
+          const practical = practicalHours.trim()
+            ? Number(practicalHours)
+            : null;
+          if (
+            (total !== null && (!Number.isFinite(total) || total < 0)) ||
+            (practical !== null &&
+              (!Number.isFinite(practical) || practical < 0))
+          ) {
+            setError("Teaching hours must be non-negative numbers.");
+            return;
+          }
           await onSave({
             description: description || null,
             positioning: positioning || null,
             title_en: titleEn || null,
+            total_teaching_hours: total,
+            practical_teaching_hours: practical,
+            total_teaching_hours_requirement: totalRequirement,
+            practical_teaching_hours_requirement: practicalRequirement,
           });
           setEditing(false);
         } catch (caught) {
@@ -375,6 +403,54 @@ function CourseEdit({
           value={positioning}
           onChange={(event) => setPositioning(event.target.value)}
         />
+      </label>
+      <label>
+        Total teaching hours
+        <input
+          type="number"
+          min="0"
+          step="0.25"
+          value={totalHours}
+          onChange={(event) => setTotalHours(event.target.value)}
+        />
+      </label>
+      <label>
+        Total hours requirement
+        <select
+          value={totalRequirement}
+          onChange={(event) =>
+            setTotalRequirement(event.target.value as HoursRequirement)
+          }
+        >
+          <option value="unspecified">Unspecified</option>
+          <option value="exact">Exact</option>
+          <option value="minimum">Minimum</option>
+          <option value="proposed">Proposed</option>
+        </select>
+      </label>
+      <label>
+        Practical teaching hours
+        <input
+          type="number"
+          min="0"
+          step="0.25"
+          value={practicalHours}
+          onChange={(event) => setPracticalHours(event.target.value)}
+        />
+      </label>
+      <label>
+        Practical hours requirement
+        <select
+          value={practicalRequirement}
+          onChange={(event) =>
+            setPracticalRequirement(event.target.value as HoursRequirement)
+          }
+        >
+          <option value="unspecified">Unspecified</option>
+          <option value="exact">Exact</option>
+          <option value="minimum">Minimum</option>
+          <option value="proposed">Proposed</option>
+        </select>
       </label>
       {error && <p className="form-error">{error}</p>}
       <div>

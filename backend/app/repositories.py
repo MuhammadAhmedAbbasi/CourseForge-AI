@@ -34,13 +34,15 @@ class CourseRepository:
         ).all()
         return courses, total
 
-    def get(self, course_id: UUID) -> Course | None:
-        return self.session.scalar(
+    def get(self, course_id: UUID, *, for_update: bool = False) -> Course | None:
+        statement = (
             select(Course)
             .where(Course.id == course_id)
-            .with_for_update()
             .options(selectinload(Course.projects).selectinload(Project.tasks))
         )
+        if for_update:
+            statement = statement.with_for_update(of=Course)
+        return self.session.scalar(statement)
 
     def stats(self) -> dict[str, int]:
         return {
@@ -65,13 +67,17 @@ class CourseRepository:
         self.session.flush()
         return course
 
-    def get_project(self, course_id: UUID, project_id: UUID) -> Project | None:
-        return self.session.scalar(
+    def get_project(
+        self, course_id: UUID, project_id: UUID, *, for_update: bool = False
+    ) -> Project | None:
+        statement = (
             select(Project)
             .where(Project.id == project_id, Project.course_id == course_id)
-            .with_for_update()
             .options(selectinload(Project.tasks))
         )
+        if for_update:
+            statement = statement.with_for_update(of=Project)
+        return self.session.scalar(statement)
 
     def list_projects(self, course_id: UUID) -> list[Project]:
         return list(
@@ -94,10 +100,11 @@ class CourseRepository:
         self.session.flush()
         return project
 
-    def get_task(self, project_id: UUID, task_id: UUID) -> Task | None:
-        return self.session.scalar(
-            select(Task).where(Task.id == task_id, Task.project_id == project_id).with_for_update()
-        )
+    def get_task(self, project_id: UUID, task_id: UUID, *, for_update: bool = False) -> Task | None:
+        statement = select(Task).where(Task.id == task_id, Task.project_id == project_id)
+        if for_update:
+            statement = statement.with_for_update(of=Task)
+        return self.session.scalar(statement)
 
     def list_tasks(self, project_id: UUID) -> list[Task]:
         return list(

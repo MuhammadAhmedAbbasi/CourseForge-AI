@@ -8,6 +8,8 @@
 - Future orchestration belongs behind backend services; untrusted execution belongs in isolated workers, never on the host.
 - Preserve original Chinese titles exactly. Missing teaching hours remain null.
 - Never introduce invented application data or claim configured integrations are operational.
+- Normal application use must work fully offline. No cloud inference/database/vector store/embeddings/telemetry or external fallback; only configured local or explicitly approved private-LAN Ollama endpoints are allowed for future inference. See docs/OFFLINE_ARCHITECTURE.md.
+- Do not hardcode private LAN addresses, install Ollama, download models, or assume AMD acceleration works. Never expose Ollama publicly.
 - COURSE_DEVELOPMENT_RULES.md was absent at initialization. If added, read and preserve it.
 
 ## Development

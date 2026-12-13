@@ -37,6 +37,12 @@ HoursInput = Annotated[
 ]
 
 
+def _reject_explicit_null(model: BaseModel, fields: set[str]) -> None:
+    invalid = [field for field in fields & model.model_fields_set if getattr(model, field) is None]
+    if invalid:
+        raise ValueError(f"Fields cannot be null: {', '.join(sorted(invalid))}")
+
+
 class APIModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +61,35 @@ class CourseCreate(APIModel):
     original_outline: str | None = Field(default=None, max_length=50000)
     total_teaching_hours: HoursInput | None = None
     practical_teaching_hours: HoursInput | None = None
-    teaching_hours_requirement: TeachingHoursRequirement = TeachingHoursRequirement.UNSPECIFIED
+    total_teaching_hours_requirement: TeachingHoursRequirement = (
+        TeachingHoursRequirement.UNSPECIFIED
+    )
+    practical_teaching_hours_requirement: TeachingHoursRequirement = (
+        TeachingHoursRequirement.UNSPECIFIED
+    )
+    teaching_hours_requirement: TeachingHoursRequirement | None = None
+
+    @model_validator(mode="after")
+    def compatible_legacy_qualifier(self) -> Self:
+        if self.teaching_hours_requirement is not None:
+            for field in (
+                "total_teaching_hours_requirement",
+                "practical_teaching_hours_requirement",
+            ):
+                if (
+                    field in self.model_fields_set
+                    and getattr(self, field) != self.teaching_hours_requirement
+                ):
+                    raise ValueError("Legacy and independent teaching-hour qualifiers conflict")
+        if (
+            self.total_teaching_hours is not None
+            and self.practical_teaching_hours is not None
+            and self.total_teaching_hours_requirement == TeachingHoursRequirement.EXACT
+            and self.practical_teaching_hours_requirement == TeachingHoursRequirement.EXACT
+            and self.practical_teaching_hours > self.total_teaching_hours
+        ):
+            raise ValueError("Exact practical teaching hours cannot exceed exact total hours")
+        return self
 
 
 class CourseUpdate(APIModel):
@@ -69,13 +103,46 @@ class CourseUpdate(APIModel):
     original_outline: str | None = Field(default=None, max_length=50000)
     total_teaching_hours: HoursInput | None = None
     practical_teaching_hours: HoursInput | None = None
+    total_teaching_hours_requirement: TeachingHoursRequirement | None = None
+    practical_teaching_hours_requirement: TeachingHoursRequirement | None = None
     teaching_hours_requirement: TeachingHoursRequirement | None = None
     status: LifecycleStatus | None = None
 
     @model_validator(mode="after")
     def has_change(self) -> Self:
-        if "title_zh" in self.model_fields_set and self.title_zh is None:
-            raise ValueError("title_zh cannot be null")
+        _reject_explicit_null(
+            self,
+            {
+                "title_zh",
+                "learning_objectives",
+                "total_teaching_hours_requirement",
+                "practical_teaching_hours_requirement",
+                "status",
+            },
+        )
+        if self.teaching_hours_requirement is not None:
+            for field in (
+                "total_teaching_hours_requirement",
+                "practical_teaching_hours_requirement",
+            ):
+                value = getattr(self, field)
+                if field in self.model_fields_set and value != self.teaching_hours_requirement:
+                    raise ValueError("Legacy and independent teaching-hour qualifiers conflict")
+        fields = self.model_fields_set
+        total_hours = self.total_teaching_hours if "total_teaching_hours" in fields else None
+        practical_hours = (
+            self.practical_teaching_hours if "practical_teaching_hours" in fields else None
+        )
+        total_qualifier = self.total_teaching_hours_requirement
+        practical_qualifier = self.practical_teaching_hours_requirement
+        if (
+            total_hours is not None
+            and practical_hours is not None
+            and total_qualifier == TeachingHoursRequirement.EXACT
+            and practical_qualifier == TeachingHoursRequirement.EXACT
+            and practical_hours > total_hours
+        ):
+            raise ValueError("Exact practical teaching hours cannot exceed exact total hours")
         if not self.model_fields_set.intersection(
             {
                 "title_zh",
@@ -87,6 +154,8 @@ class CourseUpdate(APIModel):
                 "original_outline",
                 "total_teaching_hours",
                 "practical_teaching_hours",
+                "total_teaching_hours_requirement",
+                "practical_teaching_hours_requirement",
                 "teaching_hours_requirement",
                 "status",
             }
@@ -121,8 +190,7 @@ class ProjectUpdate(APIModel):
 
     @model_validator(mode="after")
     def has_change(self) -> Self:
-        if "title_zh" in self.model_fields_set and self.title_zh is None:
-            raise ValueError("title_zh cannot be null")
+        _reject_explicit_null(self, {"title_zh", "learning_objectives", "position", "status"})
         if not self.model_fields_set.intersection(
             {
                 "title_zh",
@@ -144,9 +212,6 @@ class TaskCreate(APIModel):
     description: str | None = Field(default=None, max_length=10000)
     position: int | None = Field(default=None, ge=0, strict=True)
     teaching_hours: HoursInput | None = None
-    status: WorkStatus = WorkStatus.PENDING
-    verification_status: VerificationStatus = VerificationStatus.NOT_VERIFIED
-    approval_status: ApprovalStatus = ApprovalStatus.NOT_REQUESTED
 
 
 class TaskUpdate(APIModel):
@@ -157,13 +222,10 @@ class TaskUpdate(APIModel):
     position: int | None = Field(default=None, ge=0, strict=True)
     teaching_hours: HoursInput | None = None
     status: WorkStatus | None = None
-    verification_status: VerificationStatus | None = None
-    approval_status: ApprovalStatus | None = None
 
     @model_validator(mode="after")
     def has_change(self) -> Self:
-        if "title_zh" in self.model_fields_set and self.title_zh is None:
-            raise ValueError("title_zh cannot be null")
+        _reject_explicit_null(self, {"title_zh", "position", "status"})
         if not self.model_fields_set.intersection(
             {
                 "title_zh",
@@ -172,8 +234,6 @@ class TaskUpdate(APIModel):
                 "position",
                 "teaching_hours",
                 "status",
-                "verification_status",
-                "approval_status",
             }
         ):
             raise ValueError("At least one task field must be supplied")
@@ -245,6 +305,8 @@ class CourseResponse(EntityResponse):
     original_outline: str | None
     total_teaching_hours: Decimal | None
     practical_teaching_hours: Decimal | None
+    total_teaching_hours_requirement: TeachingHoursRequirement
+    practical_teaching_hours_requirement: TeachingHoursRequirement
     teaching_hours_requirement: TeachingHoursRequirement
     # Compatibility field retained for CF-001 clients.
     teaching_hours: Decimal | None

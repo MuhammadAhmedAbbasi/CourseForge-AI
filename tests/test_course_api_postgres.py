@@ -2,7 +2,10 @@
 
 import os
 from collections.abc import Generator
-from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from uuid import UUID, uuid4
 
 import pytest
 from app.core.config import Settings, get_settings
@@ -55,14 +58,15 @@ def cleanup_course(session: Session, course_id: str) -> None:
 
 def test_postgres_course_curriculum_context_revision_and_restart(postgres_client):
     client, session = postgres_client
-    title = "\u5236\u9020\u884c\u4e1a\u6570\u636e\u9a71\u52a8\u7684\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u7efc\u5408\u9879\u76ee\u5b9e\u8bad"
+    title = "\u5236\u9020\u884c\u4e1a\u6570\u636e\u9a71\u52a8-\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u7efc\u5408\u9879\u76ee\u5b9e\u8bad"
     response = client.post(
         "/api/v1/courses",
         json={
             "title_zh": title,
             "total_teaching_hours": 64,
             "practical_teaching_hours": 32,
-            "teaching_hours_requirement": "minimum",
+            "total_teaching_hours_requirement": "minimum",
+            "practical_teaching_hours_requirement": "minimum",
         },
     )
     assert response.status_code == 201, response.text
@@ -72,7 +76,8 @@ def test_postgres_course_curriculum_context_revision_and_restart(postgres_client
     assert course["total_teaching_hours"] == "64.00"
     assert course["teaching_hours"] == "64.00"
     assert course["practical_teaching_hours"] == "32.00"
-    assert course["teaching_hours_requirement"] == "minimum"
+    assert course["total_teaching_hours_requirement"] == "minimum"
+    assert course["practical_teaching_hours_requirement"] == "minimum"
 
     project_titles = [
         "\u5de5\u4e1a\u89c6\u89c9\u7f3a\u9677\u68c0\u6d4b\u9879\u76ee\u6574\u4f53\u8ba4\u77e5\u4e0e\u89c4\u5212"
@@ -98,6 +103,9 @@ def test_postgres_course_curriculum_context_revision_and_restart(postgres_client
         assert created.status_code == 201, created.text
         assert created.json()["position"] == position
         assert created.json()["teaching_hours"] is None
+        assert created.json()["status"] == "pending"
+        assert created.json()["verification_status"] == "not_verified"
+        assert created.json()["approval_status"] == "not_requested"
 
     context_response = client.patch(
         f"/api/v1/courses/{course_id}/technical-context",
@@ -105,6 +113,16 @@ def test_postgres_course_curriculum_context_revision_and_restart(postgres_client
     )
     assert context_response.status_code == 200
     assert context_response.json()["datasets"] == ["FabriD"]
+    partial_context = client.patch(
+        f"/api/v1/courses/{course_id}/technical-context",
+        json={
+            "expected_revision": context_response.json()["revision"],
+            "technologies": ["OpenCV"],
+        },
+    )
+    assert partial_context.status_code == 200
+    assert partial_context.json()["datasets"] == ["FabriD"]
+    assert partial_context.json()["technologies"] == ["OpenCV"]
     stale_context = client.patch(
         f"/api/v1/courses/{course_id}/technical-context",
         json={"expected_revision": 1, "technologies": ["stale"]},
@@ -148,12 +166,32 @@ def test_postgres_course_curriculum_context_revision_and_restart(postgres_client
     )
     assert archived.status_code == 200
     assert archived.json()["status"] == "archived"
+    archived_context = client.patch(
+        f"/api/v1/courses/{course_id}/technical-context",
+        json={
+            "expected_revision": partial_context.json()["revision"],
+            "datasets": ["changed"],
+        },
+    )
+    assert archived_context.status_code == 409
+    assert client.get(f"/api/v1/courses/{course_id}/technical-context").json()["datasets"] == [
+        "FabriD"
+    ]
     cleanup_course(session, course_id)
 
 
 def test_postgres_unique_positions_and_nested_course_ownership(postgres_client):
     client, session = postgres_client
-    first = client.post("/api/v1/courses", json={"title_zh": "\u7532\u8bfe"}).json()
+    first = client.post(
+        "/api/v1/courses",
+        json={
+            "title_zh": "\u7532\u8bfe",
+            "total_teaching_hours": 64,
+            "practical_teaching_hours": 48,
+            "total_teaching_hours_requirement": "minimum",
+            "practical_teaching_hours_requirement": "exact",
+        },
+    ).json()
     second = client.post("/api/v1/courses", json={"title_zh": "\u4e59\u8bfe"}).json()
     try:
         project = client.post(
@@ -214,30 +252,79 @@ def test_postgres_unique_positions_and_nested_course_ownership(postgres_client):
                 "verification_status": "passed",
             },
         )
-        assert unverified_pass.status_code == 409
-        requested_approval = client.patch(
+        assert unverified_pass.status_code == 422
+        unauthorized_approval = client.patch(
             f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
             json={
                 "expected_revision": task_update.json()["revision"],
-                "approval_status": "pending",
-            },
-        )
-        assert requested_approval.status_code == 200
-        approved = client.patch(
-            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
-            json={
-                "expected_revision": requested_approval.json()["revision"],
                 "approval_status": "approved",
             },
         )
-        assert approved.status_code == 200
+        assert unauthorized_approval.status_code == 422
         current = client.get(f"/api/v1/courses/{first['id']}").json()
         archived = client.post(
             f"/api/v1/courses/{first['id']}/archive",
             json={"expected_revision": current["revision"]},
         )
         assert archived.status_code == 200
+        current_project = client.get(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}"
+        ).json()
+        current_task = client.get(
+            f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}"
+        ).json()
+        assert (
+            client.post(
+                f"/api/v1/courses/{first['id']}/projects",
+                json={"title_zh": "\u65b0\u9879\u76ee"},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks",
+                json={"title_zh": "\u65b0\u4efb\u52a1"},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.patch(
+                f"/api/v1/courses/{first['id']}/projects/{project['id']}",
+                json={"expected_revision": current_project["revision"], "description": "blocked"},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.patch(
+                f"/api/v1/courses/{first['id']}/projects/{project['id']}/tasks/{task['id']}",
+                json={"expected_revision": current_task["revision"], "description": "blocked"},
+            ).status_code
+            == 409
+        )
+        context = client.get(f"/api/v1/courses/{first['id']}/technical-context").json()
+        assert (
+            client.patch(
+                f"/api/v1/courses/{first['id']}/technical-context",
+                json={"expected_revision": context["revision"], "datasets": ["blocked"]},
+            ).status_code
+            == 409
+        )
+        assert client.get(f"/api/v1/courses/{first['id']}").status_code == 200
         assert client.get(f"/api/v1/courses/{second['id']}").json()["status"] == "draft"
+        null_status = client.patch(
+            f"/api/v1/courses/{second['id']}",
+            json={"expected_revision": 1, "status": None},
+        )
+        assert null_status.status_code == 422
+        second_project = client.post(
+            f"/api/v1/courses/{second['id']}/projects",
+            json={"title_zh": "\u4e59\u9879\u76ee"},
+        ).json()
+        null_position = client.patch(
+            f"/api/v1/courses/{second['id']}/projects/{second_project['id']}",
+            json={"expected_revision": 1, "position": None},
+        )
+        assert null_position.status_code == 422
     finally:
         cleanup_course(session, first["id"])
         cleanup_course(session, second["id"])
@@ -257,3 +344,78 @@ def test_postgres_readiness_and_invalid_foreign_key(postgres_client):
     with pytest.raises(IntegrityError):
         session.commit()
     session.rollback()
+
+
+def test_concurrent_course_updates_allow_one_revision_winner(postgres_client):
+    client, cleanup_session = postgres_client
+    course_response = client.post("/api/v1/courses", json={"title_zh": "并发修订课程"})
+    assert course_response.status_code == 201, course_response.text
+    course_id = course_response.json()["id"]
+    start_together = Barrier(2)
+    factory = sessionmaker(cleanup_session.get_bind(), expire_on_commit=False)
+
+    def update_description(description: str) -> str:
+        from app.schemas.api import CourseUpdate
+        from app.services import Conflict, CourseService
+
+        start_together.wait(timeout=5)
+        with factory() as session:
+            try:
+                updated = CourseService(session).update(
+                    UUID(course_id),
+                    CourseUpdate(expected_revision=1, description=description),
+                )
+                return f"updated:{updated.description}"
+            except Conflict:
+                return "conflict"
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(update_description, ["first", "second"]))
+        assert outcomes.count("conflict") == 1
+        assert sum(outcome.startswith("updated:") for outcome in outcomes) == 1
+        final = client.get(f"/api/v1/courses/{course_id}")
+        assert final.status_code == 200
+        assert final.json()["revision"] == 2
+        assert final.json()["description"] in {"first", "second"}
+    finally:
+        cleanup_course(cleanup_session, course_id)
+
+
+def test_legacy_course_hour_qualifier_migrates_to_both_independent_fields(postgres_client):
+    client, session = postgres_client
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    migration = Config(str(Path(__file__).resolve().parents[1] / "backend" / "alembic.ini"))
+    # Recreate the applied CF-002 schema before inserting a row with its legacy
+    # shared qualifier. The disposable database normally starts at migration 0002.
+    command.downgrade(migration, "20261213_0001")
+
+    course_id = uuid4()
+    session.execute(
+        text(
+            "INSERT INTO courses (id, title_zh, learning_objectives, teaching_hours_requirement) "
+            "VALUES (:id, :title, '[]'::jsonb, 'minimum')"
+        ),
+        {"id": course_id, "title": "\u65e7\u7248\u8981\u6c42\u8bfe\u7a0b"},
+    )
+    session.commit()
+    try:
+        command.upgrade(migration, "head")
+        result = session.execute(
+            text(
+                "SELECT total_teaching_hours_requirement, practical_teaching_hours_requirement "
+                "FROM courses WHERE id = :id"
+            ),
+            {"id": course_id},
+        ).one()
+        assert result == ("minimum", "minimum")
+        response = client.get(f"/api/v1/courses/{course_id}")
+        assert response.status_code == 200
+        assert response.json()["total_teaching_hours_requirement"] == "minimum"
+        assert response.json()["practical_teaching_hours_requirement"] == "minimum"
+    finally:
+        session.execute(text("DELETE FROM courses WHERE id = :id"), {"id": course_id})
+        session.commit()

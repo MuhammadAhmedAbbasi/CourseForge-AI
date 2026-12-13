@@ -29,6 +29,8 @@ const course = {
   original_outline: null,
   total_teaching_hours: null,
   practical_teaching_hours: null,
+  total_teaching_hours_requirement: "unspecified" as const,
+  practical_teaching_hours_requirement: "unspecified" as const,
   teaching_hours_requirement: "unspecified" as const,
   teaching_hours: null,
   status: "draft" as const,

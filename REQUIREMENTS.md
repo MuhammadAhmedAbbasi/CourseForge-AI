@@ -6,6 +6,10 @@ CF-002 adds the persistent course-management acceptance criteria in the supplied
 CF-002 task. See `DEVELOPMENT_STATUS.md` and the CF-002 documentation for current
 implementation and verification truth.
 
+CF-002-R1 adds mandatory offline-use, task-integrity, archival, migration, and
+independent hour-qualifier requirements. `docs/OFFLINE_ARCHITECTURE.md` is the
+authoritative enduring offline architecture constraint for all future work.
+
 ## Acceptance checklist
 
 1. Maintainable monorepo separating backend, frontend, future workers, configuration,
@@ -69,6 +73,36 @@ Do not implement LangGraph agents, model providers, automatic outline parsing,
 repository imports, RAG/vector storage, Word generation, artifact registries, or
 generated-code/Docker execution. Do not seed demonstration data into a normal user
 database or expose services to a LAN/public network.
+
+## CF-002-R1 acceptance checklist
+
+1. Document the two-workstation local Ollama topology, private-LAN trust boundary,
+   configurable endpoints/models, independent concurrency and availability policy,
+   local embeddings, no-cloud-fallback rule, and offline dependency/image provisioning.
+2. New tasks can only be created pending, not verified, and not requested; general
+   task endpoints cannot set verification or approval outcomes.
+3. Archived courses remain readable, while project/task creation and project/task/
+   technical-context mutation are rejected.
+4. Total/practical teaching hours have independent exact/minimum/proposed/unspecified
+   qualifiers. Unknown hours remain null; existing shared qualifier values migrate
+   to both fields. Do not rewrite migration 0001.
+5. PATCH schemas reject null for non-nullable database fields and preserve omitted
+   optional fields. Exact/exact hour consistency is checked without rejecting valid
+   differing minimum/exact requirements.
+6. Keep row locks in Course → Project → Task/Context order; do not lock read-only
+   queries. Preserve partial technical-context values and transactional rollback.
+7. Verify the exact official demonstration title with hyphen and the four original
+   task titles, null project/task hours, minimum total 64, minimum practical 32, and
+   FabriD text only. Never download FabriD or seed ordinary user databases.
+8. Add and run backend/frontend tests, PostgreSQL migration upgrade/downgrade tests,
+   frontend build, and actual normal-use offline verification where possible. Report
+   Docker/browser blockers truthfully.
+
+## CF-002-R1 boundaries
+
+Do not install Ollama, download models, implement Ollama integration/gateway,
+inference scheduling, RAG, course ingestion, artifact registry, generated-code
+execution, or model/container execution management.
 
 ## Working plan
 

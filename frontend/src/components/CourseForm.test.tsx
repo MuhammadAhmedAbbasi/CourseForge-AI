@@ -20,6 +20,8 @@ const savedCourse = {
   original_outline: null,
   total_teaching_hours: null,
   practical_teaching_hours: null,
+  total_teaching_hours_requirement: "unspecified" as const,
+  practical_teaching_hours_requirement: "unspecified" as const,
   teaching_hours_requirement: "unspecified" as const,
   teaching_hours: null,
   status: "draft" as const,
@@ -39,8 +41,12 @@ describe("CourseForm", () => {
       "工业视觉课程",
     );
     await user.selectOptions(
-      screen.getByLabelText("Hours requirement"),
+      screen.getByLabelText("Total hours requirement"),
       "minimum",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Practical hours requirement"),
+      "exact",
     );
     await user.type(screen.getByLabelText(/Total teaching hours/), "64");
     await user.click(screen.getByRole("button", { name: "Create course" }));
@@ -50,7 +56,8 @@ describe("CourseForm", () => {
         title_zh: "工业视觉课程",
         total_teaching_hours: 64,
         practical_teaching_hours: null,
-        teaching_hours_requirement: "minimum",
+        total_teaching_hours_requirement: "minimum",
+        practical_teaching_hours_requirement: "exact",
       }),
     );
     expect(onCreated).toHaveBeenCalledWith(savedCourse);

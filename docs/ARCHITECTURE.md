@@ -7,11 +7,13 @@ services; repositories own SQLAlchemy queries. PostgreSQL is authoritative for
 course, project, task, and course technical-context metadata. Alembic owns schema
 evolution; application startup never calls `create_all()`.
 
-The future LangGraph orchestration layer will run behind backend service boundaries.
-It will consume versioned state contracts, select explicitly configured local model
-providers, and emit assignment, artifact, evidence, evaluation, and approval events.
-Provider adapters must be replaceable and local by default; private course content
-must not be sent to external providers without a separately authorized data policy.
+The future orchestration layer will run behind backend service boundaries and obey
+the mandatory offline architecture in [OFFLINE_ARCHITECTURE.md](OFFLINE_ARCHITECTURE.md).
+All inference is through configurable Ollama endpoints on the primary host or an
+explicitly approved private-LAN workstation. There are no cloud model adapters,
+external embeddings, telemetry exporters, or cloud fallback. Endpoint failure is a
+visible local failure unless routing to another approved local endpoint was explicitly
+configured.
 
 Approved work will be handed to isolated execution workers with immutable artifact
 references and bounded resources. Workers return evidence references and never have

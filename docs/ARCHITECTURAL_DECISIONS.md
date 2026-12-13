@@ -9,8 +9,9 @@ locally deployable with environment-based configuration.
 local operation limits data movement and keeps development reproducible. External
 model providers require a later explicit policy decision.
 
-**Consequence:** Operators own local PostgreSQL and artifact backups. Provider and
-worker adapters must be tested without assuming a hosted service.
+**Consequence:** Operators own local PostgreSQL and artifact backups. Normal use must
+work with no internet. Private-LAN Ollama endpoints require explicit configuration;
+no cloud inference fallback is allowed. See ADR-009.
 
 ## ADR-002: versioned contracts with a bounded first persistence slice
 
@@ -96,3 +97,48 @@ need explicit ownership and evidence contracts.
 **Consequence:** CF-001's artifact-only `ApprovalRequest` and normalized 0–1 score
 must be revised in the future approval/evaluation task, with migration compatibility
 and tests. CF-002 does not claim these workflows are implemented.
+
+## ADR-009: mandatory fully offline normal operation
+
+**Decision:** CourseForge AI must support normal application use without internet
+access. All future inference uses configurable local or explicitly approved private-
+LAN Ollama endpoints. Cloud LLMs, external embeddings/vector stores, cloud databases,
+analytics, telemetry, automatic external research, and cloud fallback are prohibited.
+
+**Rationale:** Company course materials must remain within the operator-controlled
+machines and explicitly approved private network. Internet availability must not be
+a runtime dependency.
+
+**Consequence:** Dependencies, Docker images, and model files are acquired and
+verified in a separate operator-authorized provisioning step. Release bundles need
+version/hash manifests and an offline install/run procedure. See
+`docs/OFFLINE_ARCHITECTURE.md`.
+
+## ADR-010: task outcome claims require dedicated evidence workflows
+
+**Decision:** Generic task create/update endpoints own task content and work status
+only. New tasks always start pending, not verified, and not requested. Until
+dedicated evidence and approval services exist, clients cannot create or change
+verification or approval outcomes.
+
+**Rationale:** A general metadata write is not evidence that execution passed or a
+human approved scope/artifacts. Unsupported success states undermine review.
+
+**Consequence:** Dedicated future services must bind transitions to evidence and
+actors, support pre-artifact roadmap/task-scope approvals, invalidate verification
+after relevant revisions, and define how completed work is safely reopened.
+
+## ADR-011: independent total/practical hour qualifiers
+
+**Decision:** Store separate exact/minimum/proposed/unspecified qualifiers for total
+and practical hours. Migration 0002 copies the legacy shared qualifier to both fields.
+
+**Rationale:** Official requirements can differ; a shared qualifier loses meaning.
+For exact/exact totals only, practical hours cannot exceed total hours. Minimum/exact
+and other mixed qualifiers are not rejected solely because the stated thresholds
+differ.
+
+**Consequence:** The legacy shared field remains a compatibility alias for writes and
+responses; when independent values differ, its response value is `unspecified`.
+Downgrade to migration 0001 keeps the total qualifier and necessarily loses a
+distinct practical qualifier.

@@ -10,7 +10,7 @@ text is `title_en` and never replaces them.
 
 | Table | Key relationships and constraints | Contents |
 | --- | --- | --- |
-| `courses` | UUID PK; indexes on status/update time and Chinese title | Dual titles, description, positioning, objectives, deliverable, original outline, total/practical hours, qualifier, lifecycle, revision, timestamps. |
+| `courses` | UUID PK; indexes on status/update time and Chinese title | Dual titles, description, positioning, objectives, deliverable, original outline, total/practical hours, independent total/practical qualifiers, lifecycle, revision, timestamps. |
 | `projects` | FK to course with cascade; unique `(course_id, position)` | Dual titles, description/objectives, position, nullable hours, lifecycle, revision, timestamps. |
 | `tasks` | FK to project with cascade; unique `(project_id, position)` | Dual titles, description, position, nullable hours, work/verification/approval statuses, revision, timestamps. Course ownership is derived through the project. |
 | `course_technical_contexts` | FK to course with cascade; unique course ID (one-to-one) | JSONB string lists for technologies, datasets, models, hardware, constraints, plus approved notes and revision metadata. |
@@ -19,14 +19,27 @@ Project/task positions are zero-based and ordered explicitly. The service append
 when position is omitted. PostgreSQL uniqueness constraints serialize duplicate
 positions even when requests race. Nullable `NUMERIC(8,2)` values preserve unknown
 hours as `NULL`; the qualifier distinguishes exact, minimum, proposed, and unspecified
-requirements. No binary artifacts, dataset registry, or model registry is stored.
+requirements independently for total and practical hours. Migration 0002 copies the
+legacy shared value to both qualifiers. During the compatibility window, new clients
+send independent values; if they differ, the legacy response alias is `unspecified`.
+Downgrade 0002 preserves the total qualifier and loses any distinct practical value.
+Only when both requirements are `exact` do we enforce practical hours ≤ total hours;
+valid combinations such as total minimum plus practical exact may express differing
+thresholds. No binary artifacts, dataset registry, or model registry is stored.
 
 Services own transaction boundaries and lock the course/project/task rows they edit.
 Updates require `expected_revision`, increment the revision, and update timestamps;
 stale clients receive 409. Nested resources are always queried with their parent
 IDs, so a mismatched course/project/task path returns 404. Course archive is a
 status transition; the API has no destructive delete route. FK cascade is reserved
-for deliberate relational cleanup in controlled maintenance.
+for deliberate relational cleanup in controlled maintenance. Mutation lock order is
+course, then project, then task or context. Ordinary reads do not acquire row locks.
+
+New task APIs expose work status and descriptive metadata only. Task verification
+always starts `not_verified` and approval starts `not_requested`; clients cannot
+write outcome statuses through generic task APIs. A future evidence/approval service
+must define reopening completed work, invalidating evidence after relevant revisions,
+and requesting renewed approval after scope or artifact changes.
 
 `CourseTechnicalContext` is persistent course-level planning data, not a dataset or
 model registry. Its approved-notes field records operator-provided notes; CF-002

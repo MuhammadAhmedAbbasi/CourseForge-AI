@@ -42,13 +42,24 @@ Example course creation:
   "title_en": "Industrial Vision Inspection",
   "total_teaching_hours": 64,
   "practical_teaching_hours": 32,
-  "teaching_hours_requirement": "minimum"
+  "total_teaching_hours_requirement": "minimum",
+  "practical_teaching_hours_requirement": "exact"
 }
 ```
 
-Unknown hours remain `null`. The qualifier is one of `exact`, `minimum`, `proposed`,
-or `unspecified`. `teaching_hours` remains as a compatibility response field mapped
-to `total_teaching_hours`; new clients should use the explicit field.
+Unknown hours remain `null`. Each qualifier is independently one of `exact`,
+`minimum`, `proposed`, or `unspecified`. Legacy CF-002 requests with
+`teaching_hours_requirement` map that value to both fields. The legacy response alias
+remains the shared value only when both qualifiers match; it returns `unspecified`
+when they differ. `teaching_hours` remains a compatibility response field mapped to
+`total_teaching_hours`.
+
+Course PATCH rejects explicit null for lifecycle status, required list fields, and
+hour qualifiers; omit a field to preserve it and send null only to clear an optional
+description/title/outline or unknown numeric hours. New task requests cannot provide
+work, verification, or approval status; tasks start pending, unverified, and
+unrequested. Generic task PATCH can update work status and content but cannot report
+verification or approval outcomes.
 
 Project/task updates also carry `expected_revision`. Their official `position` is a
 non-negative integer unique within the parent. Omit position when creating to append

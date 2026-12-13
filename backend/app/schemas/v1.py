@@ -93,6 +93,13 @@ class Course(TitledEntity):
     original_outline: str | None = Field(default=None, max_length=50000)
     total_teaching_hours: Hours | None = None
     practical_teaching_hours: Hours | None = None
+    total_teaching_hours_requirement: TeachingHoursRequirement = (
+        TeachingHoursRequirement.UNSPECIFIED
+    )
+    practical_teaching_hours_requirement: TeachingHoursRequirement = (
+        TeachingHoursRequirement.UNSPECIFIED
+    )
+    # Legacy shared qualifier retained for existing CF-002 contract consumers.
     teaching_hours_requirement: TeachingHoursRequirement = TeachingHoursRequirement.UNSPECIFIED
     # Kept for CF-001 wire compatibility. New clients should use total_teaching_hours.
     teaching_hours: Hours | None = None
@@ -101,14 +108,33 @@ class Course(TitledEntity):
     @classmethod
     def map_legacy_teaching_hours(cls, value: Any) -> Any:
         if isinstance(value, dict):
+            value = dict(value)
+            shared = value.get("teaching_hours_requirement")
+            for field in (
+                "total_teaching_hours_requirement",
+                "practical_teaching_hours_requirement",
+            ):
+                if field not in value and shared is not None:
+                    value[field] = shared
             legacy = value.get("teaching_hours")
             total = value.get("total_teaching_hours")
             if total is None and legacy is not None:
-                value = dict(value)
                 value["total_teaching_hours"] = legacy
             elif total is not None and legacy is not None and total != legacy:
                 raise ValueError("teaching_hours and total_teaching_hours must match")
         return value
+
+    @model_validator(mode="after")
+    def exact_hour_consistency(self) -> Self:
+        if (
+            self.total_teaching_hours is not None
+            and self.practical_teaching_hours is not None
+            and self.total_teaching_hours_requirement == TeachingHoursRequirement.EXACT
+            and self.practical_teaching_hours_requirement == TeachingHoursRequirement.EXACT
+            and self.practical_teaching_hours > self.total_teaching_hours
+        ):
+            raise ValueError("Exact practical teaching hours cannot exceed exact total hours")
+        return self
 
 
 class Project(TitledEntity):

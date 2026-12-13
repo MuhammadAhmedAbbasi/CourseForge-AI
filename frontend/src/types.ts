@@ -34,6 +34,9 @@ export interface Course {
   original_outline: string | null;
   total_teaching_hours: string | null;
   practical_teaching_hours: string | null;
+  total_teaching_hours_requirement: HoursRequirement;
+  practical_teaching_hours_requirement: HoursRequirement;
+  /** Legacy shared qualifier; unspecified when the independent values differ. */
   teaching_hours_requirement: HoursRequirement;
   teaching_hours: string | null;
   status: LifecycleStatus;
@@ -121,5 +124,8 @@ export interface CourseCreateInput {
   original_outline?: string | null;
   total_teaching_hours?: number | null;
   practical_teaching_hours?: number | null;
+  total_teaching_hours_requirement?: HoursRequirement;
+  practical_teaching_hours_requirement?: HoursRequirement;
+  /** Legacy input qualifier accepted for existing CF-002 clients. */
   teaching_hours_requirement?: HoursRequirement;
 }

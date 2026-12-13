@@ -29,8 +29,13 @@ class Course(EntityMixin, Base):
             "status IN ('draft', 'active', 'completed', 'archived')", name="course_status"
         ),
         CheckConstraint(
-            "teaching_hours_requirement IN ('exact', 'minimum', 'proposed', 'unspecified')",
-            name="course_hours_requirement",
+            "total_teaching_hours_requirement IN ('exact', 'minimum', 'proposed', 'unspecified')",
+            name="course_total_hours_requirement",
+        ),
+        CheckConstraint(
+            "practical_teaching_hours_requirement IN ("
+            "'exact', 'minimum', 'proposed', 'unspecified')",
+            name="course_practical_hours_requirement",
         ),
         Index("ix_courses_status_updated_at", "status", "updated_at"),
         Index("ix_courses_title_zh", "title_zh"),
@@ -47,7 +52,10 @@ class Course(EntityMixin, Base):
     original_outline: Mapped[str | None] = mapped_column(Text)
     total_teaching_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
     practical_teaching_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
-    teaching_hours_requirement: Mapped[str] = mapped_column(
+    total_teaching_hours_requirement: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="unspecified", server_default="unspecified"
+    )
+    practical_teaching_hours_requirement: Mapped[str] = mapped_column(
         String(20), nullable=False, default="unspecified", server_default="unspecified"
     )
     status: Mapped[str] = mapped_column(

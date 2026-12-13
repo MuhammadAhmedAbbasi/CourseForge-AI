@@ -86,34 +86,6 @@ def _work_transition(current: str, requested: str) -> None:
         raise Conflict(f"Cannot transition work status from {current} to {requested}")
 
 
-def _verification_transition(current: str, requested: str) -> None:
-    if current == requested:
-        return
-    allowed = {
-        "not_verified": {"pending", "inconclusive"},
-        "pending": {"passed", "failed", "inconclusive"},
-        "inconclusive": {"pending"},
-        "failed": {"pending"},
-        "passed": set(),
-    }
-    if requested not in allowed.get(current, set()):
-        raise Conflict(f"Cannot transition verification status from {current} to {requested}")
-
-
-def _approval_transition(current: str, requested: str) -> None:
-    if current == requested:
-        return
-    allowed = {
-        "not_requested": {"pending"},
-        "pending": {"approved", "rejected", "cancelled"},
-        "approved": set(),
-        "rejected": {"pending"},
-        "cancelled": {"pending"},
-    }
-    if requested not in allowed.get(current, set()):
-        raise Conflict(f"Cannot transition approval status from {current} to {requested}")
-
-
 def _apply(entity: Any, values: dict[str, Any]) -> None:
     for field, value in values.items():
         setattr(entity, field, value.value if hasattr(value, "value") else value)
@@ -124,6 +96,27 @@ def _apply(entity: Any, values: dict[str, Any]) -> None:
 def _touch(entity: Any) -> None:
     entity.revision += 1
     entity.updated_at = _now()
+
+
+def _validate_course_hours(course: Course, values: dict[str, Any]) -> None:
+    total = values.get("total_teaching_hours", course.total_teaching_hours)
+    practical = values.get("practical_teaching_hours", course.practical_teaching_hours)
+    total_rule = values.get(
+        "total_teaching_hours_requirement", course.total_teaching_hours_requirement
+    )
+    practical_rule = values.get(
+        "practical_teaching_hours_requirement", course.practical_teaching_hours_requirement
+    )
+    total_rule = total_rule.value if hasattr(total_rule, "value") else total_rule
+    practical_rule = practical_rule.value if hasattr(practical_rule, "value") else practical_rule
+    if (
+        total is not None
+        and practical is not None
+        and total_rule == "exact"
+        and practical_rule == "exact"
+        and practical > total
+    ):
+        raise Conflict("Exact practical teaching hours cannot exceed exact total hours")
 
 
 class CourseService:
@@ -137,8 +130,8 @@ class CourseService:
     def stats(self) -> dict[str, int]:
         return self.repo.stats()
 
-    def get(self, course_id: UUID) -> Course:
-        course = self.repo.get(course_id)
+    def get(self, course_id: UUID, *, for_update: bool = False) -> Course:
+        course = self.repo.get(course_id, for_update=for_update)
         if course is None:
             raise ResourceNotFound("Course was not found")
         return course
@@ -157,7 +150,22 @@ class CourseService:
                         original_outline=request.original_outline,
                         total_teaching_hours=request.total_teaching_hours,
                         practical_teaching_hours=request.practical_teaching_hours,
-                        teaching_hours_requirement=request.teaching_hours_requirement.value,
+                        total_teaching_hours_requirement=(
+                            request.total_teaching_hours_requirement.value
+                            if "total_teaching_hours_requirement" in request.model_fields_set
+                            else (
+                                request.teaching_hours_requirement
+                                or request.total_teaching_hours_requirement
+                            ).value
+                        ),
+                        practical_teaching_hours_requirement=(
+                            request.practical_teaching_hours_requirement.value
+                            if "practical_teaching_hours_requirement" in request.model_fields_set
+                            else (
+                                request.teaching_hours_requirement
+                                or request.practical_teaching_hours_requirement
+                            ).value
+                        ),
                     )
                 )
                 self.repo.add_context(CourseTechnicalContext(course_id=course.id))
@@ -168,14 +176,19 @@ class CourseService:
     def update(self, course_id: UUID, request: CourseUpdate) -> Course:
         try:
             with self.session.begin():
-                course = self.get(course_id)
+                course = self.get(course_id, for_update=True)
                 _expected_revision(course, request.expected_revision)
                 if course.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived courses cannot be modified")
                 values = request.model_dump(exclude_unset=True, exclude={"expected_revision"})
+                legacy_qualifier = values.pop("teaching_hours_requirement", None)
+                if legacy_qualifier is not None:
+                    values.setdefault("total_teaching_hours_requirement", legacy_qualifier)
+                    values.setdefault("practical_teaching_hours_requirement", legacy_qualifier)
                 if "status" in values and values["status"] is not None:
                     requested = values["status"].value
                     _lifecycle_transition(course.status, requested)
+                _validate_course_hours(course, values)
                 _apply(course, values)
             return course
         except IntegrityError as exc:
@@ -184,7 +197,7 @@ class CourseService:
     def archive(self, course_id: UUID, expected_revision: int) -> Course:
         try:
             with self.session.begin():
-                course = self.get(course_id)
+                course = self.get(course_id, for_update=True)
                 _expected_revision(course, expected_revision)
                 if course.status != LifecycleStatus.ARCHIVED.value:
                     _lifecycle_transition(course.status, LifecycleStatus.ARCHIVED.value)
@@ -196,7 +209,7 @@ class CourseService:
     def create_project(self, course_id: UUID, request: ProjectCreate) -> Project:
         try:
             with self.session.begin():
-                course = self.get(course_id)
+                course = self.get(course_id, for_update=True)
                 if course.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived courses cannot receive projects")
                 position = request.position
@@ -211,7 +224,6 @@ class CourseService:
                         learning_objectives=list(request.learning_objectives),
                         position=position,
                         teaching_hours=request.teaching_hours,
-                        status=request.status.value,
                     )
                 )
                 _touch(course)
@@ -219,9 +231,10 @@ class CourseService:
         except IntegrityError as exc:
             raise Conflict("Project position already exists in this course") from exc
 
-    def get_project(self, course_id: UUID, project_id: UUID) -> Project:
-        self.get(course_id)
-        project = self.repo.get_project(course_id, project_id)
+    def get_project(
+        self, course_id: UUID, project_id: UUID, *, for_update: bool = False
+    ) -> Project:
+        project = self.repo.get_project(course_id, project_id, for_update=for_update)
         if project is None:
             raise ResourceNotFound("Project was not found in this course")
         return project
@@ -233,11 +246,11 @@ class CourseService:
     def update_project(self, course_id: UUID, project_id: UUID, request: ProjectUpdate) -> Project:
         try:
             with self.session.begin():
-                project = self.get_project(course_id, project_id)
+                course = self.get(course_id, for_update=True)
+                project = self.get_project(course_id, project_id, for_update=True)
                 _expected_revision(project, request.expected_revision)
                 if project.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived projects cannot be modified")
-                course = self.get(course_id)
                 if course.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived courses cannot be modified")
                 values = request.model_dump(exclude_unset=True, exclude={"expected_revision"})
@@ -253,10 +266,10 @@ class CourseService:
     def create_task(self, course_id: UUID, project_id: UUID, request: TaskCreate) -> Task:
         try:
             with self.session.begin():
-                project = self.get_project(course_id, project_id)
+                course = self.get(course_id, for_update=True)
+                project = self.get_project(course_id, project_id, for_update=True)
                 if project.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived projects cannot receive tasks")
-                course = self.get(course_id)
                 if course.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived courses cannot receive tasks")
                 position = request.position
@@ -270,9 +283,6 @@ class CourseService:
                         description=request.description,
                         position=position,
                         teaching_hours=request.teaching_hours,
-                        status=request.status.value,
-                        verification_status=request.verification_status.value,
-                        approval_status=request.approval_status.value,
                     )
                 )
                 _touch(project)
@@ -297,23 +307,19 @@ class CourseService:
     ) -> Task:
         try:
             with self.session.begin():
-                task = self.get_task(course_id, project_id, task_id)
+                course = self.get(course_id, for_update=True)
+                project = self.get_project(course_id, project_id, for_update=True)
+                task = self.repo.get_task(project_id, task_id, for_update=True)
+                if task is None:
+                    raise ResourceNotFound("Task was not found in this project")
                 _expected_revision(task, request.expected_revision)
-                project = self.get_project(course_id, project_id)
                 if project.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived projects cannot be modified")
-                course = self.get(course_id)
                 if course.status == LifecycleStatus.ARCHIVED.value:
                     raise Conflict("Archived courses cannot be modified")
                 values = request.model_dump(exclude_unset=True, exclude={"expected_revision"})
                 if "status" in values and values["status"] is not None:
                     _work_transition(task.status, values["status"].value)
-                if "verification_status" in values and values["verification_status"] is not None:
-                    _verification_transition(
-                        task.verification_status, values["verification_status"].value
-                    )
-                if "approval_status" in values and values["approval_status"] is not None:
-                    _approval_transition(task.approval_status, values["approval_status"].value)
                 _apply(task, values)
                 _touch(project)
                 _touch(course)
@@ -336,16 +342,20 @@ class CourseService:
     ) -> CourseTechnicalContext:
         try:
             with self.session.begin():
-                self.get(course_id)
+                course = self.get(course_id, for_update=True)
+                if course.status == LifecycleStatus.ARCHIVED.value:
+                    raise Conflict("Archived courses cannot modify technical context")
                 context = self.repo.get_context(course_id)
                 if context is None:
                     context = self.repo.add_context(CourseTechnicalContext(course_id=course_id))
+                context = self.repo.get_context(course_id)
+                assert context is not None
                 _expected_revision(context, request.expected_revision)
                 _apply(
                     context,
                     request.model_dump(exclude_unset=True, exclude={"expected_revision"}),
                 )
-                _touch(self.get(course_id))
+                _touch(course)
             return context
         except IntegrityError as exc:
             raise Conflict("Technical context could not be saved") from exc
