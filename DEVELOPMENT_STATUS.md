@@ -6,7 +6,9 @@
 
 **Base:** accepted CF-003-R1 commit `0ef91e4` on `main`
 
-**State:** implementation complete and verified; final diff review/commit/push pending.
+**State:** implementation complete, verified, committed, and pushed.
+
+**Commit:** `8d511cc` (`feat(CF-004): implement offline existing course import and technical continuity`)
 
 ## Implemented
 
@@ -73,5 +75,6 @@
 
 ## Handoff
 
-The CF-004 branch is ready for the requested commit and push. Do not merge it into
-`main` or start CF-005 before independent review.
+The accepted CF-003-R1 baseline is fast-forwarded to `main`; CF-004 is pushed on its
+feature branch for independent review. Do not merge CF-004 into `main` or start
+CF-005 before independent review.
