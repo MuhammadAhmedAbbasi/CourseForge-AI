@@ -177,3 +177,22 @@ are blocked, but the worker is not a kernel sandbox. Timed-out workers are termi
 Source integrity failures do not replace the recorded digest. Temporary/orphan files
 are left for explicit operator inspection; confirmed and cancelled sources are not
 automatically removed. See the API and offline architecture contracts.
+
+## ADR-014: bounded offline inventory for existing-course continuity
+
+**Decision:** Add a course-scoped import subsystem that scans only browser-uploaded
+bytes or relative paths beneath explicitly configured local roots. Persist inventory
+metadata and human-reviewed associations/context revisions separately from execution
+evidence and the future artifact registry.
+
+**Rationale:** Existing material can guide future course development, but scanning
+must not execute untrusted files, grant arbitrary host filesystem access, overwrite
+existing technical decisions, or imply that prior tasks were verified.
+
+**Consequence:** Static extraction uses deterministic parsers, strict file/path/time
+limits, secret exclusions, generated managed storage keys, and SHA-256 verification.
+Large approved local files may remain external references and are checked again when
+accessed. Confirmation is revision-guarded, ownership-checked, idempotent, and
+transactional across associations, managed files, and accepted additive context
+facts. Imported materials remain unverified evidence. Future artifact-registry work
+can adopt the managed keys and hashes without enabling model or code execution.

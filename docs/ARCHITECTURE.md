@@ -57,6 +57,24 @@ document content is never executed. After an unexpected crash, operators can com
 UUID-named files in the ingestion volume with database `source_file_reference` values
 and produce an orphan report. No automatic or destructive orphan cleanup runs.
 
+CF-004 adds a separate existing-material inventory pipeline scoped to a selected
+course. The scanner accepts bounded upload staging or a relative directory beneath
+operator-configured `CF_IMPORT_ROOTS`; the browser never supplies a host absolute path
+and the API has no general filesystem browse route. It inventories files by streaming
+checksum and deterministic classification, then extracts safe static metadata.
+Imported source code and notebook cells are never executed, model weights are never
+deserialized, dependencies are never installed, and archives are not unpacked. Scans
+run in bounded FastAPI worker threads with bounded scan and document-extraction
+concurrency.
+
+Import confirmation locks the course context and import, checks both saved revisions,
+promotes approved managed files atomically, verifies managed/reference hashes, saves
+validated course/project/task associations, and appends accepted technical facts in
+one PostgreSQL transaction. Managed paths use generated identifiers. External
+references carry only configured root IDs and relative paths and may later report
+missing or changed source. The import tables are a bounded continuity layer, not a
+general artifact registry.
+
 ```mermaid
 flowchart LR
   UI[React frontend] -->|HTTP /api/v1 loopback| API[FastAPI control plane]

@@ -162,4 +162,38 @@ generated code execution, Docker task execution, or autonomous scheduling.
 
 Inspect ? implement contracts and architecture ? add persistence/API/UI ? verify on
 disposable PostgreSQL ? review documentation and outcomes. Future work is in
-docs/IMPLEMENTATION_PLAN.md. Stop after CF-003.
+docs/IMPLEMENTATION_PLAN.md.
+
+## CF-004 acceptance checklist
+
+1. Import into an existing course through multi-file uploads, browser directory
+   selection, or an operator-configured local root. Frontend requests contain only
+   configured root IDs and safe relative paths; there is no filesystem browse API.
+2. Inventory paths, names, sizes, timestamps, streaming checksums, deterministic
+   categories, media types, duplicate content, warnings, and inspection status.
+   Bound depth, file count, per-file copy size, total bytes, metadata bytes, scan
+   duration, and concurrent scans.
+3. Extract only bounded local static metadata. Never execute Python or notebook
+   content, install dependencies, deserialize model files, run inference, fetch
+   remote content, or unpack archives. Treat notebook outputs as unverified.
+4. Reject traversal, symlinks/junctions, Windows device/alternate-stream paths, and
+   sensitive filenames/content. Never return or log secret values.
+5. Persist course-scoped import records and file metadata with managed or explicitly
+   configured external references. Managed copies use generated names, atomic
+   publication, hashes, no overwrite, rollback cleanup, and integrity checks.
+6. Require saved human review for file actions, course/project/task associations,
+   and technical facts. Validate ownership and source provenance; conflicts require
+   explicit resolution and preserve existing facts by additive updates.
+7. Revision technical-context updates with before/after snapshots and source file
+   references. Importing evidence must not modify task work/verification/approval
+   status.
+8. Confirm atomically and idempotently. Provide bounded list APIs, structured errors,
+   restart persistence, safe cancellation, and visible imported-file readiness states.
+9. Preserve fully offline operation and test metadata extraction with networking
+   disabled plus actual PostgreSQL migrations/API flows and frontend interactions.
+
+## CF-004 scope boundaries
+
+Do not implement model inference, Ollama, LLM extraction, RAG, artifact registry,
+remote repository cloning, data/model downloads, arbitrary archives, code/notebook
+execution, Docker execution, task verification, approval, or evaluation.

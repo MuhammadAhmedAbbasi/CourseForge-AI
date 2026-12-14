@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 
 from app import __version__
 from app.api.courses import router as courses_router
+from app.api.imports import router as imports_router
 from app.api.ingestions import router as ingestions_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
@@ -82,6 +83,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.ingestion_processing_concurrency
     )
     app.state.ingestion_api_semaphore = asyncio.Semaphore(settings.ingestion_api_concurrency)
+    app.state.import_scan_limiter = BoundedSemaphore(settings.ingestion_processing_concurrency)
+    app.state.import_operation_limiter = BoundedSemaphore(settings.ingestion_api_concurrency)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -161,6 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(courses_router)
     app.include_router(ingestions_router)
+    app.include_router(imports_router)
 
     @app.get("/api/v1/ready", response_model=ReadyResponse, tags=["system"])
     def ready() -> ReadyResponse:

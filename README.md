@@ -22,6 +22,15 @@ concurrency but has no hard per-process memory/CPU limit. Source retrieval verif
 the recorded SHA-256, and review corrections remain separately recorded from the
 original parsed curriculum.
 
+Existing courses can inventory uploaded files, browser-selected directories, or
+directories beneath operator-configured `CF_IMPORT_ROOTS`. Inventory is static and
+offline: imported code and notebooks are never run, model weights are never loaded,
+archives are not unpacked, and secret-like files are skipped. Approved files can be
+copied into managed storage or explicitly referenced under configured local roots,
+then associated with course/project/task records and reviewed technical context.
+Import does not verify task completion. Configure roots as a JSON array of absolute
+paths in `.env`; blank configuration disables local directory imports.
+
 ## Local development
 
 Requires Python 3.11+ and Node.js 24. The development machine uses Python 3.12.

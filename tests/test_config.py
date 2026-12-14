@@ -48,4 +48,8 @@ def test_database_is_lazy_and_models_are_registered(monkeypatch):
         "tasks",
         "course_technical_contexts",
         "course_ingestions",
+        "course_imports",
+        "imported_files",
+        "imported_file_associations",
+        "technical_context_revisions",
     }

@@ -1,7 +1,7 @@
 # CourseForge AI repository guidance
 
 ## Scope and architecture
-- CF-001 foundation, CF-002 persistence, and CF-003 offline ingestion are implemented. See REQUIREMENTS.md and DEVELOPMENT_STATUS.md.
+- CF-001 foundation, CF-002 persistence, CF-003 offline ingestion, and CF-004 existing-course import are implemented. See REQUIREMENTS.md and DEVELOPMENT_STATUS.md.
 - `backend/app` owns the HTTP API, configuration, and versioned Pydantic contracts.
 - PostgreSQL is authoritative for courses, projects, tasks, and course technical context. Alembic migrations are mandatory; never call `create_all()` at startup.
 - `frontend` is React/TypeScript/Vite/Tailwind. It calls the real health endpoint.
@@ -12,6 +12,7 @@
 - Do not hardcode private LAN addresses, install Ollama, download models, or assume AMD acceleration works. Never expose Ollama publicly.
 - Course parsing/extraction must remain deterministic and local until a separately reviewed local Ollama gateway exists. Every parsed curriculum requires human review before atomic course creation. Preserve source provenance and never fabricate course content.
 - Document extraction runs in a timed, memory-limited child process where supported, with bounded concurrency, socket APIs disabled, checksum verification, and no shared SQLAlchemy sessions across threads/processes. Confirmed review snapshots are immutable; failures require a replacement source.
+- Existing-course imports scan only uploaded files or relative paths beneath configured `CF_IMPORT_ROOTS`; never accept unrestricted host paths, execute imported content, deserialize model weights, or infer task completion. Managed copies are hash-verified; external references remain local and are rechecked on access.
 - COURSE_DEVELOPMENT_RULES.md was absent at initialization. If added, read and preserve it.
 
 ## Development

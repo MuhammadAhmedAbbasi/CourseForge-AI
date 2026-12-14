@@ -1,7 +1,8 @@
 # Implementation plan after CF-003
 
-CF-001 foundation, CF-002 persistence, and CF-003 offline ingestion are implemented. The
-remaining milestones should be independently reviewed and tested.
+CF-001 foundation, CF-002 persistence, CF-003 offline ingestion, and CF-004
+existing-course import are implemented. The remaining milestones should be
+independently reviewed and tested.
 
 All milestones inherit the fully offline constraint documented in
 `docs/OFFLINE_ARCHITECTURE.md`; do not introduce online provider fallbacks.

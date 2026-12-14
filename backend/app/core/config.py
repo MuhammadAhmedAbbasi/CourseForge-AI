@@ -29,6 +29,18 @@ class Settings(BaseSettings):
     ingestion_processing_memory_mb: int = Field(default=512, ge=128, le=2048)
     ingestion_processing_concurrency: int = Field(default=2, ge=1, le=8)
     ingestion_api_concurrency: int = Field(default=4, ge=1, le=16)
+    import_roots: list[Path] = Field(default_factory=list)
+    import_max_depth: int = Field(default=8, ge=1, le=32)
+    import_max_files: int = Field(default=500, ge=1, le=10000)
+    import_max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    import_max_total_bytes: int = Field(default=2 * 1024**3, ge=1, le=10 * 1024**3)
+    import_max_metadata_bytes: int = Field(default=1024 * 1024, ge=1024, le=10 * 1024**2)
+    import_max_scan_seconds: float = Field(default=30, ge=1, le=600)
+
+    @field_validator("import_roots")
+    @classmethod
+    def absolute_import_roots(cls, roots: list[Path]) -> list[Path]:
+        return [root.expanduser().resolve() for root in roots]
 
     @field_validator("cors_origins")
     @classmethod

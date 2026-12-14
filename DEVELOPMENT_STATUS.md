@@ -1,78 +1,77 @@
-# Development status — CF-003-R1
+# Development status — CF-004
 
-**As of:** 2026-12-13 (Asia/Shanghai)
+**As of:** 2026-12-14 (Asia/Shanghai)
 
-**Branch:** `fix/cf-003-ingestion-integrity`
+**Branch:** `feat/cf-004-existing-course-import`
 
-**Base:** `78401f06bd45940eb1128519010e2ee8b79b00b3` (`origin/main`)
+**Base:** accepted CF-003-R1 commit `0ef91e4` on `main`
 
-**State:** CF-003-R1 implementation and verification complete; committed and pushed.
-
-**Commit:** `dacbe26` (`fix(CF-003): harden offline ingestion and curriculum review`)
+**State:** implementation complete and verified; final diff review/commit/push pending.
 
 ## Implemented
 
-- Preserved reviewed course, project, and task titles through confirmation without
-  trimming valid titles. Original source bytes/text and their SHA-256 remain stored.
-- Added bounded local document extraction in a child process with configurable
-  timeout, concurrency, memory budget, safe worker termination, and structured
-  timeout/resource errors. Python socket APIs are blocked. POSIX applies CPU and
-  address-space limits; Windows currently has timeout and concurrency bounds but no
-  hard per-process CPU or memory limit.
-- Moved synchronous parsing, extraction, and database work off the API event loop;
-  each worker owns its SQLAlchemy session. `/api/v1/health` stays responsive while
-  extraction is delayed.
-- Verify SHA-256 before returning uploaded or pasted source. Integrity failures
-  preserve the recorded digest and return a safe structured error. File publication
-  is atomic, failed temporary writes are cleaned up, and orphan cleanup remains an
-  explicit operator action.
-- Added immutable original parsed curriculum and revisioned source-to-review change
-  records. Review may retain only references found in the original parse. Failed,
-  cancelled, and confirmed records cannot be promoted or edited through review.
-- Extended the ingestion workspace with task/project removal, project/task ordering,
-  task movement, counts, source comparison, unsaved-change prompts, and stale-revision
-  recovery. Removing a project with tasks requires confirmation.
-- Added regression coverage for provenance filtering, extraction limits, integrity,
-  storage cleanup, confirmation concurrency, event-loop responsiveness, and review
-  operations. No cloud services, Ollama integration, model downloads, or external
-  parsing were added.
+- Added configured-root and browser upload import drafts for existing courses. Local
+  scans accept only opaque root IDs and relative directories beneath configured
+  `CF_IMPORT_ROOTS`; there is no unrestricted filesystem browser endpoint.
+- Added deterministic, bounded inventory of paths, sizes, timestamps, streaming
+  SHA-256, media types, categories, duplicate content, skip/reject warnings, and
+  `inspected`, `metadata_only`, `skipped`, or `rejected` states. Limits cover depth,
+  file count, individual copy size, total bytes, metadata bytes, scan duration, and
+  concurrent scans.
+- Added non-executing local metadata extraction for Python AST, notebooks, dependency
+  manifests, JSON/TOML, restricted scalar YAML, Markdown, and bounded DOCX/PDF text.
+  Model weights are only classified and checksummed; archives are not unpacked.
+  Secret-looking names/content and database dumps are excluded without returning
+  secret values. Common generated directories appear as reviewable skipped rows.
+- Added course-scoped import/file/association/context-revision models and Alembic
+  revision `20261214_0005_course_imports`. Human review controls managed copies,
+  approved-root references, course/project/task associations, and technical facts.
+  Cross-course associations are rejected. Context conflicts require explicit review;
+  accepted values append to context and preserve existing selections such as FabriD.
+- Added atomic generated-name managed storage, source checksums, integrity-checked
+  attachment downloads, external-reference rechecks, and rollback cleanup if the
+  database commit fails after file publication. Confirmation is revision-guarded and
+  idempotent. Imports never change task completion, verification, or approval.
+- Added Existing Materials in the course workspace: upload/file-folder selection,
+  approved local roots, inventory filters, task mapping, context review, saved review,
+  explicit confirmation/cancellation, readiness labels, import history, integrity
+  status, and context provenance revisions.
+- Added a synthetic test-only project fixture with preprocessing code, requirements,
+  YAML configuration, docs, dataset/training metadata, a placeholder non-model file,
+  a minimal DOCX, a PNG, and a synthetic secret-like file. No real dataset/model or
+  execution evidence was added.
 
 ## Verification actually run
 
-- Complete backend/PostgreSQL suite in the disposable `courseforge_test` database on
-  Docker's internal-only `courseforge-cf002r1_database` network: **115 passed**.
-- All non-PostgreSQL tests with Docker `--network none`: **103 passed**. This includes
-  parser, extractor, schema, API, and configuration tests without external networking.
-- Migration 0004 was already applied to the disposable database; `alembic check`
-  reported **no new upgrade operations**. Migration upgrade/downgrade/re-upgrade was
-  verified during the prior CF-003-R1 run.
-- Ruff lint passed for `backend` and `tests`. Ruff formatting passed for the modified
-  service and PostgreSQL regression test. A repository-wide format check also reports
-  the pre-existing formatting discrepancy in migration 0002.
-- `pip check`: no broken requirements.
-- Frontend tests: **11 passed**. TypeScript/Vite production build passed. Prettier
-  check passed.
-- Extraction timeout, capacity, resource-error, and worker cleanup tests passed on
-  the Linux container. Windows per-process CPU/memory enforcement is not available
-  in this implementation.
-- Browser inventory reported the browser access host unavailable; browser/visual
-  verification was not performed.
-- A fresh Docker test-image build with `--network none` could not reacquire packages
-  absent from the local cache. Verification used the existing dependency image with
-  the current application, test, and migration files bind-mounted into it.
+- Full backend suite on a clean disposable PostgreSQL database on Docker's internal
+  network: **129 passed**.
+- Non-PostgreSQL configuration/schema/parser/extractor/import scanner/API suite with
+  Docker `--network none`: **114 passed**.
+- Migration 0005 upgrade, downgrade to 0004, re-upgrade, and `alembic check` passed
+  on the disposable database; no ORM/schema drift.
+- Ruff lint passed for `backend` and `tests`. Ruff formatting passed for changed
+  backend/test files. `pip check` reported no broken requirements.
+- Frontend tests: **15 passed**. TypeScript/Vite production build passed. Prettier
+  passed for all changed TypeScript files. A repository-wide Prettier check also
+  reports unformatted pre-existing files outside the changed frontend files.
+- The scanner checks did not use external networking. No model download, dataset
+  download, repository clone, code execution, notebook execution, or inference ran.
+- Browser inventory returned no browsers and reported the browser access host
+  unavailable; visual/browser verification was not performed.
 
-## Known limitations
+## Remaining limitations
 
-- Windows does not enforce hard per-process CPU or memory limits for extraction.
-- The child process is not a kernel sandbox; it blocks Python socket APIs and applies
-  operating-system limits where supported.
-- Automatic retention/orphan cleanup is not implemented. Confirmed and cancelled
-  sources remain stored for provenance.
-- Browser verification was unavailable in this environment.
-- Deterministic parsing recognizes documented patterns and requires a human to review
-  warnings and compare the draft to its source.
+- Existing external references can become missing or change after confirmation;
+  they are rechecked when verified or downloaded and are not synchronized.
+- Native Windows CF-003 extraction workers retain timeout/concurrency bounds but lack
+  hard CPU/memory enforcement. Python socket blocking is not a kernel sandbox.
+- The full offline dependency/image installation bundle remains unverified.
+- The local single-operator service still has no authentication/multi-user access
+  control. Keep it bound to loopback.
+- The full general artifact registry, task verification, model inference, execution,
+  and archive ingestion remain out of scope.
 
 ## Handoff
 
-The requested feature branch is pushed and ready for independent review. Do not merge
-into `main` or begin CF-004 before independent review.
+The CF-004 branch is ready for the requested commit and push. Do not merge it into
+`main` or start CF-005 before independent review.

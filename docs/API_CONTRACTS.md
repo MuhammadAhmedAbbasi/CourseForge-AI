@@ -143,3 +143,58 @@ curriculum remains immutable, while review changes record source and reviewed va
 with the revision. Only references present in the initial parse may remain in review.
 Failed, cancelled, and confirmed records cannot be promoted or edited through review;
 failed sources require a new ingestion. Confirmation uses the saved current revision.
+
+## Existing-course material imports
+
+CF-004 imports materials into an existing course and never creates another course.
+All content handling is local. Directory scans accept only a configured `root_id`
+and relative directory; there is no API that browses arbitrary host paths. Configure
+approved absolute roots with `CF_IMPORT_ROOTS` as a JSON array in `.env`. An empty
+array disables local-directory scans. Browser file/directory selection uploads the
+selected file bytes instead of sending its original host path.
+
+| Endpoint | Meaning |
+| --- | --- |
+| `GET /api/v1/courses/{course_id}/imports/options` | Return configured opaque roots and scan/copy limits. |
+| `POST /api/v1/courses/{course_id}/imports` | Create an upload or approved-local-source draft. |
+| `GET /api/v1/courses/{course_id}/imports?limit=25&offset=0` | List import drafts and confirmations. |
+| `GET /api/v1/courses/{course_id}/imports/{import_id}` | Read inventory, provenance, review, facts, and statuses. |
+| `POST /api/v1/courses/{course_id}/imports/{import_id}/files?relative_path=...&expected_revision=1` | Upload one raw file (10 MiB maximum) into private staging. Each successful upload advances the import revision. |
+| `POST /api/v1/courses/{course_id}/imports/{import_id}/scan` | Scan staged uploads or the configured relative directory. |
+| `PATCH /api/v1/courses/{course_id}/imports/{import_id}/review` | Save human file actions, associations, and fact decisions with both import/context revisions. |
+| `POST /api/v1/courses/{course_id}/imports/{import_id}/confirm` | Atomically persist managed copies/references, associations, and accepted context facts. Retries return the confirmed import. |
+| `POST /api/v1/courses/{course_id}/imports/{import_id}/cancel` | Cancel a draft and remove staging data where possible. |
+| `GET /api/v1/courses/{course_id}/imported-files?limit=50&offset=0` | List confirmed managed or external references. |
+| `GET /api/v1/courses/{course_id}/imported-files/{file_id}/content` | Stream file bytes only after SHA-256 verification; response is an attachment. |
+| `POST /api/v1/courses/{course_id}/imported-files/{file_id}/verify` | Recheck managed or external source integrity. |
+| `GET /api/v1/courses/{course_id}/technical-context/revisions?limit=25&offset=0` | List before/after snapshots and source references for context changes. |
+
+Default scan limits are depth 8, 500 files, 10 MiB per managed copy, 2 GiB total
+scan bytes, 1 MiB metadata extraction, and 30 seconds per scan. They are configurable
+through `CF_IMPORT_MAX_DEPTH`, `CF_IMPORT_MAX_FILES`, `CF_IMPORT_MAX_FILE_BYTES`,
+`CF_IMPORT_MAX_TOTAL_BYTES`, `CF_IMPORT_MAX_METADATA_BYTES`, and
+`CF_IMPORT_MAX_SCAN_SECONDS`. Upload requests have a fixed 10 MiB per-file transport
+limit. Large external-root model/data files can be referenced without copying after
+streamed checksum inventory. Browser-selected uploads above the file limit are not
+accepted. Archives are listed as ordinary unsupported files and never expanded.
+
+The scanner reports `inspected`, `metadata_only`, `skipped`, and `rejected` states.
+Source code uses bounded Python AST parsing; notebooks expose static metadata only;
+requirements, JSON, TOML, and a restricted YAML subset are read without installing
+or executing content. DOCX/PDF metadata reuses the bounded CF-003 extraction worker.
+Model weights are only classified and checksummed; Python pickle and framework
+deserialization are never used. Notebook outputs are not execution evidence.
+Secret-like names/content and database dump files are skipped; values are not included
+in results or logs. Common generated/dependency directories appear in inventory as
+skipped exclusions so the operator can review them.
+
+Review actions are `skip`, `managed`, or `reference`. Managed copies use generated
+storage identifiers and atomic, no-overwrite publication. External references are
+allowed only under configured roots and persist a root ID plus relative path, never
+an unrestricted absolute path. SHA-256 is rechecked before confirmation and access.
+Every course/project/task association is checked for ownership. Extracted context
+facts are labeled declared-only; no facts are applied until explicitly accepted.
+Conflicting facts require explicit resolution and existing values are preserved by
+additive updates. Context updates create an immutable before/after revision linked
+to source files. Imported materials never update task completion, verification,
+evaluation, or approval.

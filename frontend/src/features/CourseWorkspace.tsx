@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ExistingMaterials } from "./ExistingMaterials";
 import {
   createProject,
   createTask,
@@ -303,6 +304,11 @@ export function CourseWorkspace({ courseId, onBack }: CourseWorkspaceProps) {
         )}
       </section>
       <TechnicalContextEditor context={context} onSave={saveContext} />
+      <ExistingMaterials
+        courseId={courseId}
+        curriculum={curriculum}
+        context={context}
+      />
       <footer className="content-footer">
         <button className="text-button" onClick={onBack}>
           Back to all courses

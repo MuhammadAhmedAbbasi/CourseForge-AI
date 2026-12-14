@@ -1,0 +1,4 @@
+dataset: synthetic-course-fixture
+train: ./images/train
+val: ./images/validation
+names: [sample_defect_a, sample_defect_b]

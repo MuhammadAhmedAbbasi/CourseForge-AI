@@ -15,6 +15,27 @@ text is `title_en` and never replaces them.
 | `tasks` | FK to project with cascade; unique `(project_id, position)` | Dual titles, description, position, nullable hours, work/verification/approval statuses, revision, timestamps. Course ownership is derived through the project. |
 | `course_technical_contexts` | FK to course with cascade; unique course ID (one-to-one) | JSONB string lists for technologies, datasets, models, hardware, constraints, plus approved notes and revision metadata. |
 | `course_ingestions` | Optional FK to resulting course (`SET NULL`), status/created index | Source type/name/SHA-256, exact extracted text, private local blob reference, parser version, reviewed ParsedCourse JSONB, warnings, lifecycle status, revision, and resulting course ID. No binary bytes are stored in PostgreSQL. |
+| `course_imports` | FK to course, course/created index | Upload or configured-root source label, lifecycle, revisioned review snapshot, warnings, counts/bytes, and scan/confirmation timestamps. |
+| `imported_files` | FKs to import and course; unique `(import_id, relative_path)` | Inventory metadata, SHA-256, category/status, safe extracted metadata, duplicate path, selected action, managed key or configured-root relative reference, and integrity state. No file payloads in PostgreSQL. |
+| `imported_file_associations` | FKs to file/course and optional project/task | Human-confirmed course, project, or task associations; service validates every nested owner before persistence. |
+| `technical_context_revisions` | FKs to course/import, course/created index | Before/after structured context snapshots and source references for accepted import facts. |
+
+Alembic revision `20261214_0005` adds the CF-004 tables. Imported files are
+course-scoped and are not a general artifact registry. Managed copy keys are
+generated relative identifiers beneath `CF_ARTIFACT_ROOT/course_imports/managed`;
+external references store only a configured root ID and relative path. A later
+artifact registry can adopt these keys and hashes without changing course association
+IDs. External references are revalidated when accessed and may become missing or
+changed; they are not synchronized. Staging files stay in an import-specific private
+directory until confirmation or cancellation. Crash orphans require operator
+inspection and are not removed automatically.
+
+Extracted technical facts are labeled as declarations, not verified runtime results.
+Import confirmation applies only accepted facts and appends them to existing context;
+it does not silently replace values such as `FabriD`. Conflicts require explicit
+review and the immutable context revision records the source file and origin.
+Importing evidence never changes task work, verification, evaluation, or approval
+status.
 
 `course_ingestions` is introduced in Alembic revision `20261213_0003`. Drafts are
 separate from courses. The local ingestion volume holds original uploaded bytes under

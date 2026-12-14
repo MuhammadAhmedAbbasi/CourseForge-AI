@@ -69,6 +69,14 @@ do not call either Ollama server. The worker blocks Python socket APIs and uses 
 CPU/address-space limits where supported; it is not a kernel sandbox, and Windows
 has timeout and concurrency bounds but no hard per-process CPU/memory limit. Ingestion
 remains usable when both inference workstations are unavailable.
+
+CF-004 inventory and metadata extraction are local-only. Directory imports require
+operator-configured `CF_IMPORT_ROOTS`; requests carry an approved root ID and relative
+path. The workflow performs no internet requests, model calls, package installation,
+repository cloning, archive extraction, or file execution. Large model and dataset
+files are streamed for checksums and can remain external references rather than being
+copied. File, depth, byte, time, and concurrency limits bound each scan; proposed
+technical facts remain unapproved until an operator confirms them.
 The model gateway, Ollama calls, authentication, and local network scheduler remain
 future work. No integration is claimed to be running.
 
